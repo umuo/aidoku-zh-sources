@@ -191,12 +191,14 @@ fn get_chapter_list(id: String) -> Result<Vec<Chapter>> {
 fn get_page_list(_manga_id: String, chapter_id: String) -> Result<Vec<Page>> {
 	let url = format!("{}/chapter.php?id={}", BASE_URL, numeric_id(&chapter_id)?);
 	let html = Request::new(url, HttpMethod::Get).html()?;
+	let images = html.select(".comic-page-stream img.reading-image").array();
+	let images = if images.is_empty() {
+		html.select(".reader-images img.reading-image").array()
+	} else {
+		images
+	};
 	let mut pages = Vec::new();
-	for (index, item) in html
-		.select(".reader-images img.reading-image")
-		.array()
-		.enumerate()
-	{
+	for (index, item) in images.enumerate() {
 		let item = item.as_node()?;
 		pages.push(Page {
 			index: index as i32,

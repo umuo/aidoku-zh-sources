@@ -5,7 +5,8 @@ import { createHost } from "./host.mjs";
 
 const result = spawnSync("python3", [
   "-c",
-  'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile("public/sources/zh.guazimanhua-v1.aix").read("Payload/main.wasm"))',
+  'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("Payload/main.wasm"))',
+  process.env.GUAZIMANHUA_AIX_PATH ?? "public/sources/zh.guazimanhua-v2.aix",
 ]);
 assert.equal(result.status, 0);
 const base = "https://www.guazimanhua.com";
@@ -102,6 +103,25 @@ test("瓜子漫画正文不混入广告，页序从零开始，设置图片 Refe
     ],
   );
   assert.equal(host.imageRequest(pages[0].url).headers.Referer, `${base}/`);
+});
+
+test("瓜子漫画按顺序读取新版章节容器中的图片", () => {
+  const host = hostFor(`<div class="comic-page-stream">
+    <img id="page-1" class="reading-image is-active" src="https://img.guazicdn.com/1.webp" data-page="1">
+    <img class="banner" src="https://example.org/ad.webp">
+    <img id="page-2" class="reading-image" src="//img.guazicdn.com/2.webp" data-page="2">
+  </div><section class="reader-images">
+    <img class="reading-image" src="https://img.guazicdn.com/1.webp">
+  </section>`);
+  const pages = host.call("get_page_list", { id: "2587945", mangaId: "38907" });
+  assert.equal(host.requests[0].url, `${base}/chapter.php?id=2587945`);
+  assert.deepEqual(
+    pages.map(({ index, url }) => ({ index, url })),
+    [
+      { index: 0, url: "https://img.guazicdn.com/1.webp" },
+      { index: 1, url: "https://img.guazicdn.com/2.webp" },
+    ],
+  );
 });
 
 test("瓜子漫画缺失详情、空目录、空正文或损坏图片返回错误", () => {

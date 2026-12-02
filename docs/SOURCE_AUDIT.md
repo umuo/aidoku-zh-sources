@@ -337,9 +337,14 @@ python3 tools/source-check/package.py zh.source
 
 ### 5. 包子漫画1 — FIXED
 
+> 2026-10-29 设备反馈修正：此处 FIXED 仅记录 v6 解析修复和当时浏览器验证结果，不代表当前 Aidoku 可用。用户确认 v6 首页仍被机器人验证阻塞；当前应按“验证阻塞、设备端不可用”处理。
+
 - 起始版本 5；发现并修复：封面 CSS 选择器缺少闭合 `]`；阅读页的 `Page.index` 从 1 起算，改为符合 SDK 约定的零基页序。
 - 真实浏览器检查：列表 API（默认筛选 all）返回 20 条；搜索代表性漫画得到 1 条；详情选择器匹配 236 个章节；插件生成的章节 URL 正常打开并匹配 6 个 `amp-img[id^=chapter-img]`。
 - 图片验证：从实际阅读页取得首张图片地址，Range 请求返回 HTTP 206、`image/jpeg`、512 字节，文件头为 JPEG；没有下载整章。
 - 两组实际 v6 WASM 回归测试通过，覆盖封面解析以及同章节分页合并、零基页序和不越界追到下一章。release 构建通过，v6 包、图标与两份索引已同步。
 - 限制：命令行 API/主页遇到自建 Gatekeeper 的 `challenge_required` JSON；普通浏览器可正常访问。浏览器真实链路与插件离线解析分别验证，尚未得到用户设备端实测，不能将此次结果扩大为所有漫画/所有网络环境均正常。
 - 本轮结论：FIXED，代表性链路通过；若用户设备仍受 Gatekeeper 影响，需进一步单独排查，未实现或尝试绕过安全验证。
+- 后续复核：首页及默认列表 API 实际 HTTP 403，JSON 为 `challenge_required` 并指向 `/__gatekeeper_challenge/start`；验证入口 HTTP 200，标题“正在验证浏览器”，要求启用 JavaScript。未自动执行验证脚本或提交验证。
+- 兼容性边界：Aidoku 官方 main 的 `CloudflareHandler.shouldHandle` 要求 Cloudflare Server 标记，完成判定依赖 `cf_clearance`；本站响应为 nginx 自建 Gatekeeper，不匹配。旧版网络宿主 `WasmNet.swift` 调用该处理器；本源锁定的旧 SDK 无可直接调用的 WebView 验证接口。仅更改解析器或资源版本不能解决当前阻塞。应用版本及设备 Cookie 共享行为未实测；未声称 Safari 验证可带回 App。
+- 官方实现依据：[CloudflareHandler](https://github.com/Aidoku/Aidoku/blob/main/Aidoku/Core/Sources/Cloudflare/CloudflareHandler.swift)、[旧版网络宿主](https://github.com/Aidoku/Aidoku/blob/main/Aidoku/Core/Sources/Legacy/Wasm/Imports/WasmNet.swift)。后续需要应用端兼容正常验证流程或站点支持；当前保留 v6 发布产物，不发布无效版本。

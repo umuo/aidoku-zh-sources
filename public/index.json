@@ -75,10 +75,10 @@
     "id": "zh.guazimanhua",
     "name": "瓜子漫画",
     "lang": "zh",
-    "version": 1,
+    "version": 2,
     "nsfw": 0,
-    "file": "zh.guazimanhua-v1.aix",
-    "icon": "zh.guazimanhua-v1.png"
+    "file": "zh.guazimanhua-v2.aix",
+    "icon": "zh.guazimanhua-v2.png"
   },
   {
     "id": "zh.gufengmh",
