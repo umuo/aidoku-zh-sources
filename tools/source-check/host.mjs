@@ -109,7 +109,9 @@ export function createHost(wasm, { transport = curlRequest, defaults = {} } = {}
   };
   const parseJson = (text) => {
     try {
-      return put(JSON.parse(text));
+      const value = JSON.parse(text);
+      // Aidoku 的旧版 JSON 接口只返回数组和对象。
+      return value !== null && typeof value === "object" ? put(value) : -1;
     } catch {
       return -1;
     }

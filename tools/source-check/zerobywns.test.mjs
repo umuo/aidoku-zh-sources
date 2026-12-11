@@ -5,7 +5,7 @@ import { createHost } from "./host.mjs";
 const archive = spawnSync("python3", [
   "-c",
   'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("Payload/main.wasm"))',
-  process.env.ZERO_AIX_PATH ?? "public/sources/zh.zerobywns-v10.aix",
+  process.env.ZERO_AIX_PATH ?? "public/sources/zh.zerobywns-v11.aix",
 ]);
 assert.equal(archive.status, 0);
 function hostFor(body, url = "http://www.zerobywav.com") {
@@ -69,6 +69,7 @@ test("zero 新旧图片格式、转义和零基页序均有效，不执行 JS", 
   for (const body of [
     "",
     "<script>window.imagelist.push(runCode());</script>",
+    '<script>window.imagelist.push("https://example.org/1.jpg", "https://example.org/2.jpg");</script>',
     '<script>window.imagelist.push("javascript:alert(1)");</script>',
   ]) {
     assert.throws(() => hostFor(body).call("get_page_list", { id: "10", mangaId: "23185" }), /returned an error/);

@@ -309,7 +309,14 @@ fn get_page_list(_: String, chapter_id: String) -> Result<Vec<Page>> {
 		// 仅解析页面中的 JSON 字符串字面量，不执行站点 JavaScript。
 		for rest in text.split("window.imagelist.push(").skip(1) {
 			let literal = rest.substring_before(");").ok_or_else(parse_error)?;
-			urls.push(json::parse(literal.trim())?.as_string()?.read());
+			// Aidoku 旧版宿主只接受 JSON 数组或对象，不能直接解析字符串。
+			let wrapped = format!("[{}]", literal.trim());
+			let mut values = json::parse(&wrapped)?.as_array()?;
+			let value = values.next().ok_or_else(parse_error)?;
+			if values.next().is_some() {
+				return Err(parse_error());
+			}
+			urls.push(value.as_string()?.read());
 		}
 	}
 	if urls.is_empty() {
