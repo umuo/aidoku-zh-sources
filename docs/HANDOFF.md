@@ -2,6 +2,17 @@
 
 > 新电脑上的 Codex 请先读根目录 `AGENTS.md`，再读本文件。每次推送前更新本文件并随代码一起提交；实际状态以 Git、代码和 Actions 为准。
 
+## 图源列表转换为 Aidoku 新版订阅格式
+
+- 更新时间：2026-12-12 09:05（北京时间）。任务状态：**24 个已发布图源索引、打包与校验工具、CI 及 README 均已切换为 Aidoku 新版图源列表格式（本地已完成验证，待提交推送与设备端更新订阅测试）**。
+- 关键文件与变更：
+  - `public/index.json`、`public/index.min.json`：由旧版顶层数组升级为 Aidoku `CodableSourceList` 对象格式（顶层含 `name`、`feedbackURL`、`sources`），全部 24 项转为 `ExternalSourceInfo` 新字段（`id`、`name`、`version`、`iconURL`、`downloadURL`、`languages`、`contentRating`、`baseURL`），与对应 `.aix` 内 `Payload/source.json` 一致；图源包本身仍保持兼容旧版 0.6 运行时，Aidoku 安装时按包探测自动兼容。
+  - `.github/workflows/build.yml`、`tools/source-check/package.py`、`tools/source-check/health.mjs`、`tools/source-check/audit.mjs`：全面切换并校验新版对象索引结构与 `downloadURL`/`iconURL`/`languages`/`contentRating`/`baseURL` 字段。
+  - `README.md`：订阅链接更新为指向 `index.min.json` 完整路径（GitHub Raw 及 jsDelivr），补充从旧目录 URL（`/public/`）切换为 `index.min.json` 的升级提示。
+- 验证：CI 同款新版对象索引与 24 包元数据/ZIP/图标/WASM 头校验通过；使用 Aidoku 同款 Swift `CodableSourceList` / `ExternalSourceInfo` 模型实测 `public/index.json` 与 `public/index.min.json` 解码通过，GitHub Raw、jsDelivr 与 GitHub Pages 三种订阅地址下的全部 24 项 `fileURL`/`iconURL` 相对解析通过；`src/rust/zh.baozimh2/tests/reader.test.mjs` 7/7 通过；`package.py` / `health.mjs` / `audit.mjs` 语法检查与 `git diff --check` 通过。未验证项：`tools/source-check/*.test.mjs`（本地未安装 `node_modules`）、Aidoku 真机添加新版订阅实测。
+- 发布状态：嗨皮漫画弃用与动漫狂复查已提交为 `629ba87`，本轮新版订阅格式转换随本次提交一并推送至 `main`，部署结果以远端 GitHub Actions 为准。
+- 已知注意与下一步：已订阅旧目录地址 `.../public/` 的用户，推送部署后需在 Aidoku「设置」>「图源列表」改订 `.../public/index.min.json`（因客户端对目录地址仍按旧数组解析）；下一步待确认 Actions 部署成功后，由用户在 Aidoku 实测添加新版订阅、刷新列表与下载安装包，并复测 Zero v11。
+
 ## 嗨皮漫画弃用移出索引与动漫狂复查
 
 - 更新时间：2026-12-12 08:48（北京时间）。任务状态：**嗨皮漫画弃用与索引移出、动漫狂复查均已完成（本地待提交与推送）**。
@@ -151,9 +162,9 @@ node tools/source-check/audit.mjs zh.guazimanhua
 - `6a7deb6`：修复发布流程，校验并部署已提交的旧版图源包；同步此前不一致的索引。
 - 已确认成功的 [Actions 发布任务](https://github.com/umuo/aidoku-zh-sources/actions/runs/40643795880)。交接文档机制已于 `778bf81` 同步；第一阶段逐源审计及包子漫画 1 v6、巴卡漫画 v3 已于 `e002a3c` 发布，Actions 成功：https://github.com/umuo/aidoku-zh-sources/actions/runs/40647224330 。后续本轮变更的发布结果以实际 Actions 为准。
 
-发布仓库为 `umuo/aidoku-zh-sources`。用户订阅入口：
+发布仓库为 `umuo/aidoku-zh-sources`。用户订阅入口（新版图源列表 JSON 完整路径）：
 
-- [添加本仓库图源](https://aidoku.app/add-source-list/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fumuo%2Faidoku-zh-sources%2Fmain%2Fpublic%2F)。
+- [添加本仓库图源](https://aidoku.app/add-source-list/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fumuo%2Faidoku-zh-sources%2Fmain%2Fpublic%2Findex.min.json)。
 - [公开图源索引](https://raw.githubusercontent.com/umuo/aidoku-zh-sources/main/public/index.min.json)。
 
 README 的“如何使用”已更正为本仓库 `umuo` 的添加链接和手动订阅地址。此前链接指向上游 `suiyuran`，已添加的旧订阅仍需在 App 中自行切换；不能把上游订阅当成本仓库发布地址。

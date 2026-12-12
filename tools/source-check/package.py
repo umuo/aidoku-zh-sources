@@ -26,7 +26,10 @@ def main():
         raise ValueError("Invalid compiled WASM")
     public = Path("public")
     index = json.loads((public / "index.min.json").read_text())
-    entries = [entry for entry in index if entry["id"] == info["id"]]
+    if not isinstance(index, dict) or not isinstance(index.get("sources"), list):
+        raise ValueError("Expected new Aidoku source list object format in public/index.min.json")
+    sources = index["sources"]
+    entries = [entry for entry in sources if entry["id"] == info["id"]]
     if entries and entries[0]["version"] >= info["version"]:
         raise ValueError("Increment source.json version before replacing a published package")
     filename = f"{info['id']}-v{info['version']}"
@@ -40,13 +43,28 @@ def main():
         if package.testzip() is not None:
             raise ValueError("Invalid package archive")
     shutil.copyfile(source / "res/Icon.png", public / "icons" / f"{filename}.png")
-    entry = {key: info[key] for key in ("id", "name", "lang", "version", "nsfw")}
-    entry.update(file=f"{filename}.aix", icon=f"{filename}.png")
+    languages = (
+        [item["code"] for item in metadata.get("languages", [])]
+        if metadata.get("languages")
+        else [info["lang"]]
+    )
+    base_url = info.get("url") or (info["urls"][0] if info.get("urls") else None)
+    entry = {
+        "id": info["id"],
+        "name": info["name"],
+        "version": info["version"],
+        "iconURL": f"icons/{filename}.png",
+        "downloadURL": f"sources/{filename}.aix",
+        "languages": languages,
+        "contentRating": info.get("nsfw", 0),
+    }
+    if base_url:
+        entry["baseURL"] = base_url
     if entries:
-        index[index.index(entries[0])] = entry
+        sources[sources.index(entries[0])] = entry
     else:
-        index.append(entry)
-        index.sort(key=lambda item: item["id"])
+        sources.append(entry)
+        sources.sort(key=lambda item: item["id"])
     (public / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n")
     (public / "index.min.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")))
     print(f"Packaged {info['id']} v{info['version']}: {output}")

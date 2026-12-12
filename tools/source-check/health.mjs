@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHost, curlRequest } from "./host.mjs";
 
 const key = process.argv[2];
@@ -16,8 +16,11 @@ if (!directory) {
 }
 const metadata = JSON.parse(readFileSync(`${directory}/res/source.json`));
 const info = metadata.info;
-const index = JSON.parse(readFileSync("public/index.min.json"));
+const rawIndex = JSON.parse(readFileSync("public/index.min.json"));
+const index = Array.isArray(rawIndex) ? rawIndex : (rawIndex.sources ?? []);
 const entry = index.find((item) => item.id === info.id);
+const packagePath = entry ? (entry.downloadURL ? `public/${entry.downloadURL}` : `public/sources/${entry.file}`) : null;
+const packageFile = entry ? (entry.file ?? basename(entry.downloadURL)) : null;
 const report = {
   source: info.id,
   directory: key,
@@ -31,9 +34,9 @@ const report = {
 };
 if (entry) {
   report.package = {
-    file: entry.file,
+    file: packageFile,
     sha256: createHash("sha256")
-      .update(readFileSync(`public/sources/${entry.file}`))
+      .update(readFileSync(packagePath))
       .digest("hex"),
   };
 }
@@ -206,7 +209,7 @@ if (!entry) {
     [
       "-c",
       'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("Payload/main.wasm"))',
-      `public/sources/${entry.file}`,
+      packagePath,
     ],
     { maxBuffer: 10 * 1024 * 1024 },
   );
@@ -214,9 +217,9 @@ if (!entry) {
     throw new Error("Unable to read published package");
   }
   report.package = {
-    file: entry.file,
+    file: packageFile,
     sha256: createHash("sha256")
-      .update(readFileSync(`public/sources/${entry.file}`))
+      .update(readFileSync(packagePath))
       .digest("hex"),
   };
   const host = createHost(packed.stdout, { defaults, transport: request });

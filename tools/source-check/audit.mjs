@@ -6,7 +6,8 @@ const id = process.argv[2];
 if (!id?.startsWith("zh.")) {
   throw new Error("Usage: node tools/source-check/audit.mjs zh.source [path/to/plugin.wasm]");
 }
-const index = JSON.parse(readFileSync("public/index.min.json", "utf8"));
+const rawIndex = JSON.parse(readFileSync("public/index.min.json", "utf8"));
+const index = Array.isArray(rawIndex) ? rawIndex : (rawIndex.sources ?? []);
 const directory = [`src/rust/${id}`, `src/as/${id}`].find((path) => existsSync(`${path}/res/source.json`));
 const metadata = directory ? JSON.parse(readFileSync(`${directory}/res/source.json`, "utf8")) : null;
 const entry = index.find((source) => source.id === (metadata?.info.id ?? id));
@@ -40,12 +41,13 @@ if (process.argv[3]) {
   if (!entry) {
     throw new Error("Deprecated/unpublished source: build it and supply its WASM path explicitly");
   }
+  const packagePath = entry.downloadURL ? `public/${entry.downloadURL}` : `public/sources/${entry.file}`;
   const result = spawnSync(
     "python3",
     [
       "-c",
       'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("Payload/main.wasm"))',
-      `public/sources/${entry.file}`,
+      packagePath,
     ],
     { maxBuffer: 10 * 1024 * 1024 },
   );

@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: "22"
 
-      # 旧版 .aix 使用数组索引；直接校验已提交的发布包，避免新版 CLI 生成空列表。
+      # 校验已提交的 Aidoku 新版图源列表索引与 .aix 包，避免新版 CLI 生成空列表。
       - name: Validate published packages and indexes
         run: |
           python3 - <<'PY'
@@ -33,30 +33,59 @@ jobs:
           public = Path("public")
           index = json.loads((public / "index.json").read_text())
           compact = json.loads((public / "index.min.json").read_text())
-          if not isinstance(index, list) or not index or index != compact:
-              raise ValueError("Source indexes must be nonempty, identical arrays")
-          if len({entry["id"] for entry in index}) != len(index):
+          if not isinstance(index, dict) or index != compact:
+              raise ValueError("Source indexes must be identical objects")
+          if not isinstance(index.get("name"), str) or not index["name"].strip():
+              raise ValueError("Source list name must be a nonempty string")
+          feedback_url = index.get("feedbackURL")
+          if feedback_url is not None and (
+              not isinstance(feedback_url, str) or not feedback_url.startswith(("http://", "https://"))
+          ):
+              raise ValueError("Invalid feedbackURL")
+          sources = index.get("sources")
+          if not isinstance(sources, list) or not sources:
+              raise ValueError("Source list sources must be a nonempty array")
+          if len({entry["id"] for entry in sources}) != len(sources):
               raise ValueError("Duplicate source IDs")
 
-          for entry in index:
-              if Path(entry["file"]).name != entry["file"] or Path(entry["icon"]).name != entry["icon"]:
-                  raise ValueError("Invalid package or icon filename")
-              icon = public / "icons" / entry["icon"]
+          for entry in sources:
+              download_url = entry.get("downloadURL", "")
+              icon_url = entry.get("iconURL", "")
+              if not download_url.startswith("sources/") or Path(download_url).name != download_url.removeprefix("sources/"):
+                  raise ValueError(f"Invalid downloadURL: {entry.get('id')}")
+              if not icon_url.startswith("icons/") or Path(icon_url).name != icon_url.removeprefix("icons/"):
+                  raise ValueError(f"Invalid iconURL: {entry.get('id')}")
+              icon = public / icon_url
               if not icon.is_file():
                   raise ValueError(f"Missing icon: {icon}")
-              with ZipFile(public / "sources" / entry["file"]) as package:
+              languages = entry.get("languages")
+              if not isinstance(languages, list) or not languages or not all(isinstance(lang, str) and lang for lang in languages):
+                  raise ValueError(f"Invalid languages: {entry.get('id')}")
+              content_rating = entry.get("contentRating")
+              if content_rating not in (0, 1, 2):
+                  raise ValueError(f"Invalid contentRating: {entry.get('id')}")
+              with ZipFile(public / download_url) as package:
                   if package.testzip() is not None:
-                      raise ValueError(f"Corrupt package: {entry['file']}")
-                  info = json.loads(package.read("Payload/source.json"))["info"]
-                  for field in ("id", "version", "lang"):
+                      raise ValueError(f"Corrupt package: {download_url}")
+                  meta = json.loads(package.read("Payload/source.json"))
+                  info = meta["info"]
+                  for field in ("id", "version"):
                       if info[field] != entry[field]:
                           raise ValueError(f"Package metadata mismatch: {entry['id']} {field}")
+                  expected_langs = [item["code"] for item in meta.get("languages", [])] if meta.get("languages") else [info["lang"]]
+                  if languages != expected_langs:
+                      raise ValueError(f"Package languages mismatch: {entry['id']}")
+                  if content_rating != info.get("nsfw", 0):
+                      raise ValueError(f"Package contentRating mismatch: {entry['id']}")
+                  expected_base_url = info.get("url") or (info["urls"][0] if info.get("urls") else None)
+                  if expected_base_url and entry.get("baseURL") != expected_base_url:
+                      raise ValueError(f"Package baseURL mismatch: {entry['id']}")
                   wasm = package.read("Payload/main.wasm")
                   if not wasm.startswith(b"\x00asm\x01\x00\x00\x00"):
                       raise ValueError(f"Invalid WebAssembly: {entry['id']}")
                   if entry["id"] == "zh.baozimh2":
                       (Path(os.environ["RUNNER_TEMP"]) / "baozimh2-test.wasm").write_bytes(wasm)
-          print(f"Validated {len(index)} source packages")
+          print(f"Validated {len(sources)} source packages")
           PY
 
       - name: Test published Baozimh2 plugin

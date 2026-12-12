@@ -10,17 +10,17 @@ Aidoku 中文图源
 
 ## 如何使用
 
-点击 [添加本仓库图源](https://aidoku.app/add-source-list/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fumuo%2Faidoku-zh-sources%2Fmain%2Fpublic%2F) 将图源列表添加到 Aidoku。
+点击 [添加本仓库图源](https://aidoku.app/add-source-list/?url=https%3A%2F%2Fraw.githubusercontent.com%2Fumuo%2Faidoku-zh-sources%2Fmain%2Fpublic%2Findex.min.json) 将新版图源列表添加到 Aidoku。
 
-也可以在 App 的图源列表管理中手动添加：
+也可以在 App 的「设置」>「图源列表」中手动添加：
 
 ```text
-https://raw.githubusercontent.com/umuo/aidoku-zh-sources/main/public/
+https://raw.githubusercontent.com/umuo/aidoku-zh-sources/main/public/index.min.json
 ```
 
-GitHub 原始地址无法访问时，可使用 [本仓库 jsDelivr 备用入口](https://aidoku.app/add-source-list/?url=https%3A%2F%2Fcdn.jsdelivr.net%2Fgh%2Fumuo%2Faidoku-zh-sources%40main%2Fpublic%2F)。注意 CDN 与客户端缓存可能延迟显示版本；优先使用上面的原始地址，并检查订阅路径是否固定到旧提交。
+GitHub 原始地址无法访问时，可使用 [本仓库 jsDelivr 备用入口](https://aidoku.app/add-source-list/?url=https%3A%2F%2Fcdn.jsdelivr.net%2Fgh%2Fumuo%2Faidoku-zh-sources%40main%2Fpublic%2Findex.min.json)（手动地址：`https://cdn.jsdelivr.net/gh/umuo/aidoku-zh-sources@main/public/index.min.json`）。注意 CDN 与客户端缓存可能延迟显示版本；优先使用上面的原始地址，并检查订阅路径是否固定到旧提交。
 
-本仓库的修复发布在 `umuo/aidoku-zh-sources`。如果之前订阅的是上游 `suiyuran` 或其 CDN 地址，需要添加上面的本仓库地址并刷新列表，原订阅不会自动切换到本仓库。
+> **从旧订阅升级说明**：本仓库索引已升级为 Aidoku 新版图源列表格式（对象结构 `CodableSourceList`，不再弹出旧版列表警告）。如果你之前添加的是旧目录地址（以 `/public/` 结尾）或上游 `suiyuran` 订阅，请在 Aidoku 的「设置」>「图源列表」中删除旧地址并改为上面的 `index.min.json` 完整地址。
 
 ## 图源列表
 
