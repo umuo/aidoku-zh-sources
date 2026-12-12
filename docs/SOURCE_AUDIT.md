@@ -45,7 +45,7 @@
 | 11   | G站漫画    | `src/rust/zh.godamanga`       | 未弃用 | SKIP     | v10 修复现站 v2 API、图片编码与线路；列表/搜索/详情实测通过，章节 API 被 Cloudflare 阻止  |
 | 12   | 古风漫画   | `src/rust/zh.gufengmh`        | 未弃用 | SKIP     | 原域名与插件请求连接超时，未确认官方迁移；保留版本与发布状态                              |
 | 13   | Hanime1.me | `src/rust/zh.hanime1`         | 未弃用 | SKIP     | 实际列表及漫画首页均为 Cloudflare 403 拦截页，完整阅读无法验证                            |
-| 14   | 嗨皮漫画   | `src/rust/zh.happymh`         | 未弃用 | SKIP     | 列表 API、移动站与主站均连接超时，未取得当前有效响应                                      |
+| 14   | 嗨皮漫画   | `src/rust/zh.happymh`         | 已弃用 | SKIP     | 2026-12-12 复核并结合上游确认站点于 2026 年 8 月中旬关站，新增弃用并移出索引；保留源码与旧包 |
 | 15   | HO5HO      | `src/rust/zh.ho5ho`           | 未弃用 | FIXED    | v2 兼容新列表卡片与详情结构；实际 WASM 全链路、首张 JPEG 响应及 3 组回归通过              |
 | 16   | ISEKAI     | `src/as/zh.isekai`            | 已弃用 | SKIP     | 原列表为域名停放/出售页，历史备用域名 TLS 失败，无可靠官方迁移                            |
 | 17   | Komiic漫画 | `src/rust/zh.komiic`          | 未弃用 | PASS     | v3 实际 WASM 列表、短关键词搜索、详情、44 章、51 页及首张 WebP 均通过                     |
@@ -118,6 +118,7 @@
 - 未找到原站官方迁移地址；没有采用搜索引擎中缺乏原站证明的同名网站。
 - 处理：无法在本仓库修复上游关闭，记录 SKIP；`source.json` 增加 deprecated，README 标记弃用，从两份当前索引移除。保留原源码、图标和旧 v2 包供历史缓存及未来调查，不替换到广告地址。
 - 详情、章节和图片无法验证。当前发布索引由 25 项变为 24 项。
+- 2026-12-12 复查：`https://www.cartoonmad.com/`、`http://www.cartoonmad.com/` 与 `https://cartoonmad.com/` 仍返回 114 字节跳转 `/lander` 的页面，落地页仍为 GoDaddy 域名出售页；`https://m.cartoonmad.com/` TLS 报 `tlsv1 unrecognized name`。未恢复，维持弃用。
 
 ### 9. 拷贝漫画 — SKIP
 
@@ -167,6 +168,7 @@
 - 另检查移动站 `/latest`，同样 25 秒连接超时；主站 `www.happymh.com` 也在 TLS 连接阶段超时。未取得正常页面或迁移重定向。
 - [原站联系页面](https://m.happymh.com/aboutus)与首页仍能被搜索服务索引；缓存不能代替本机实站验证，也不足以断言永久关闭。未发现可靠官方迁移地址。
 - 结论：SKIP（当前网络无法连接上游）。没有正常 API 数据可用来核对列表/搜索、详情、章节与图片协议，不盲改版本号、接口或域名；保留 v1 与现有未弃用状态。普通浏览器工具不可用，设备端尚未验证。
+- 2026-12-12 复核与弃用：实测 `https://m.happymh.com/`、`https://www.happymh.com/` 及列表接口 `/apis/c/index` 均在 TLS 握手阶段断开（`SSL_ERROR_SYSCALL`）；交叉核对社区反馈与 [Keiyoushi 移除记录](https://github.com/keiyoushi/extensions-source/issues/18439)（PR `#18625`），确认站点已于 2026 年 8 月中旬永久关站且无官方新域名。按用户要求将 `src/rust/zh.happymh/res/source.json` 标记 `deprecated: true`，README 标记弃用，并从 `public/index.json` / `public/index.min.json` 移出，保留源码、图标与 v1 旧包。
 
 ### 15. HO5HO — FIXED
 

@@ -53,5 +53,11 @@
     },
     "result": "NETWORK_UNVERIFIED",
     "reason": "list: HTTP request failed: curl: (35) LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to m.happymh.com:443"
+  },
+  "indexWithdrawal": {
+    "removedAt": "2026-12-12 08:48 +08:00",
+    "reason": "用户确认失效并要求弃用移出；m.happymh.com 与 www.happymh.com TLS 握手均断开（SSL_ERROR_SYSCALL），且上游社区及 keiyoushi/extensions-source#18625 已确认站点于 2026 年 8 月中旬关站、无官方新域名。",
+    "deprecatedInSourceManifest": true,
+    "sourceAndPackageRetained": true
   }
 }

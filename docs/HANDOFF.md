@@ -2,6 +2,16 @@
 
 > 新电脑上的 Codex 请先读根目录 `AGENTS.md`，再读本文件。每次推送前更新本文件并随代码一起提交；实际状态以 Git、代码和 Actions 为准。
 
+## 嗨皮漫画弃用移出索引与动漫狂复查
+
+- 更新时间：2026-12-12 08:48（北京时间）。任务状态：**嗨皮漫画弃用与索引移出、动漫狂复查均已完成（本地待提交与推送）**。
+- 本轮完成与关键文件：
+  - 嗨皮漫画（`zh.happymh`）：实测 `https://m.happymh.com/`、`https://www.happymh.com/` 及列表 API 均在 TLS 握手阶段断开（`SSL_ERROR_SYSCALL`）；交叉核对社区反馈与 `keiyoushi/extensions-source#18439` / `#18625`，确认站点已于 2026 年 8 月中旬永久关站、无官方新域名。按 `zh.cartoonmad` 约定在 `src/rust/zh.happymh/res/source.json` 添加 `"deprecated": true`，从 `public/index.json` 与 `public/index.min.json` 移出（索引由 25 项减为 24 项），同步更新 `README.md`、`docs/SOURCE_AUDIT.md`、`docs/SOURCE_HEALTH.md` 和 `docs/source-health/2026-10-29/zh.happymh.json`；保留源码、图标与 `public/sources/zh.happymh-v1.aix`。
+  - 动漫狂（`zh.cartoonmad`）：复查 `https://www.cartoonmad.com/`、`http://www.cartoonmad.com/` 与 `https://cartoonmad.com/` 仍返回跳转 `/lander` 的 114 字节页面，落地页仍为 GoDaddy 域名出售页；`https://m.cartoonmad.com/` TLS 报 `tlsv1 unrecognized name`。未恢复，维持弃用状态。
+- 验证：执行 CI 同款 24 包与双索引一致性/ZIP/图标/元数据/WASM 头校验通过，35 份源码清单统计核对通过（25 未弃用 / 10 已弃用），`src/rust/zh.baozimh2/tests/reader.test.mjs` 7/7 通过，`git diff --check` 通过。未执行项：`tools/source-check/*.test.mjs`（本地未安装 `tools/source-check/node_modules`，本轮未修改 WASM 或检查宿主代码）、真机刷新验证。
+- 发布状态：本轮仅完成本地改动，尚未提交或推送；远端 `origin/main` 仍为 `43d5d6b`（Zero v11）。
+- 待办：待用户确认后提交并推送到 `main`，由 GitHub Actions 部署更新后的 `public/`；Zero v11 真机复测待用户进行。
+
 ## Zero 搬运网 v11 章节解析修复
 
 - 更新时间：2026-12-11 17:28（北京时间）。用户确认《懒觉侠》第 1 话在 Safari 可读，Aidoku 显示“加载章节失败”。该提示在页列表为空时触发。
@@ -66,7 +76,7 @@
 | `public/index.json`、`public/index.min.json` | 两种格式的图源索引，解析后内容必须一致               |
 | `.github/workflows/build.yml`                | 校验发布文件、测试包子漫画 2 插件、部署到 `gh-pages` |
 
-当前有 35 个图源源码目录，其中 26 个未弃用、9 个弃用；当前发布索引包含 25 个图源（顶漫画 v1 已发布，韩漫库因站点暂停移出索引）。动漫狂经核实已跳转域名出售页，本轮新增弃用并移出当前索引。这是本次检查时的状态，后续增减时同步更新。
+当前有 35 个图源源码目录，其中 25 个未弃用、10 个弃用；当前发布索引包含 24 个图源（顶漫画 v1 已发布，韩漫库因站点暂停移出索引，动漫狂与嗨皮漫画因关站弃用并移出索引）。这是本次检查时的状态，后续增减时同步更新。
 
 ## 顶漫画 v1 本轮记录
 

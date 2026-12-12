@@ -39,7 +39,7 @@ GitHub 原始地址无法访问时，可使用 [本仓库 jsDelivr 备用入口]
 - [顶漫画](https://www.dingmanhua.com)
 - [古风漫画](https://www.gufengmh.com)
 - [Hanime1.me](https://hanime1.me/comics)
-- [嗨皮漫画](https://m.happymh.com)
+- ~~[嗨皮漫画](https://m.happymh.com)~~（站点已关站，已弃用并移出索引）
 - [HO5HO](https://www.ho5ho.com)
 - ~~[ISEKAI](https://isekai.ch)~~
 - [Komiic漫画](https://komiic.com)
