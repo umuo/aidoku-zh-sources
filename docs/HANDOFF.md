@@ -2,6 +2,31 @@
 
 > 新电脑上的 Codex 请先读根目录 `AGENTS.md`，再读本文件。每次推送前更新本文件并随代码一起提交；实际状态以 Git、代码和 Actions 为准。
 
+## 全部 24 个已发布图源迁移至 Aidoku 0.7+ 新版 SDK（AidokuRunner）
+
+- 更新时间：2026-12-12 09:56（北京时间）。任务状态：**全部 24 个已发布中文图源源码、资源、安装包、双索引、验证宿主、回归测试与 CI 均已迁移至 Aidoku 0.7+（`aidoku-rs 0.3` / `AidokuRunner` ABI），本地全部验证通过，待本次提交推送并核对远端 GitHub Actions 部署**。
+- 本轮完成与关键文件：
+  - **Cargo Workspace 与 SDK 统一**：根目录新增 `Cargo.toml` 与统一 `Cargo.lock`（管理全部 24 个已发布图源 crate，移除各 crate 独立的旧 `Cargo.lock`），锁定 `aidoku-rs` rev `ae6485e3c14ecd1fd5497d170eae884c68d04a87`（与 Aidoku 0.9 绑定的 `AidokuRunner` rev `2ed3f0d395` 对齐），使用 Rust stable（edition 2024）编译，不再依赖旧版 `nightly-2025-01-01`。
+  - **24 个已发布图源全部迁移与版本 +1**：保持全部图源 `id`、漫画 `key` 和章节 `key` 格式不变以无缝保留用户既有书架；`res/Icon.png` 全部统一为小写 `res/icon.png`；`res/source.json` 升级为 `languages`、`contentRating`、`minAppVersion: "0.7.0"` 与带 `id` 的 `listings`；`res/filters.json` 迁移为 Aidoku 0.7 `select`/`sort`/`multi-select`/`text` 结构（移除旧版 `title`/`group`/`author` 类型）；各 `src/*.rs` 改用 `Source`、`ListingProvider`、`ImageRequestProvider` 等 trait + `register_source!` 宏。其中 `zh.zerobywns` v12 同步兼容了上游新版 `zjinfoimages.push(...)` 图片脚本。
+  - **已同步至 `public/` 的 24 个新版本**：`zh.18mh` v2、`zh.bakamh` v4、`zh.baozimh1` v7、`zh.baozimh2` v9、`zh.bilicomic` v6、`zh.copymanga` v14、`zh.dingmanhua` v2、`zh.godamanga` v11、`zh.guazimanhua` v3、`zh.gufengmh` v4、`zh.hanime1` v4、`zh.ho5ho` v3、`zh.komiic` v4、`zh.manhuabika` v2、`zh.manhuadb` v2、`zh.manhuaren` v3、`zh.mkzhan` v2、`zh.msxhm` v8（源码目录 `src/rust/zh.mxshm`）、`zh.mycomic` v3、`zh.noy1` v4、`zh.wnacg` v6、`zh.yandanshe` v2、`zh.zaimanhua` v2、`zh.zerobywns` v12；同步生成对应 `public/sources/*.aix`、`public/icons/*.png` 以及带 `"minAppVersion": "0.7.0"` 的 `public/index.json`、`public/index.min.json`。10 个已弃用源与暂停的 `zh.se8` 保持未发布、未修改。
+  - **验证宿主、打包脚本、测试与 CI**：新增 `tools/source-check/host-v7.mjs`（Aidoku 0.7 Postcard WASM 宿主）与 `tools/source-check/host-v7.test.mjs`；更新 `tools/source-check/package.py`、`tools/source-check/audit.mjs`、`tools/source-check/health.mjs`、`src/rust/zh.baozimh2/tests/reader.test.mjs`、全部 10 份单源 `.test.mjs` 及 `.github/workflows/build.yml`（新增 `Payload/icon.png`、`minAppVersion: "0.7.0"` 及 Aidoku 0.7 WASM 必填导出校验）。
+- 验证结果与未验证项：
+  - **编译与格式**：`cargo build --workspace --target wasm32-unknown-unknown --release` 24/24 零错误零警告通过；`cargo fmt --all -- --check` 与 `git diff --check` 通过。
+  - **自动化回归测试**：`node --test src/rust/zh.baozimh2/tests/reader.test.mjs tools/source-check/*.test.mjs` 全部 **58 / 58 通过**（覆盖 14 个新版 0.7 图源包及旧版宿主兼容）。
+  - **CI 校验与 Swift `AidokuRunner` 模型校验**：本地运行 CI 同款 Python 包/索引校验（24 包）与 Node WASM 0.7 导出校验（24 包）均通过；使用 Aidoku 0.9 / `AidokuRunner` 同款 Swift `Codable` 模型校验全部 24 个 `.aix` 包的 `Payload/source.json`、`Payload/icon.png`、76 个过滤器、7 组设置与双索引均解码通过。
+  - **代表性实站端到端校验（通过 `tools/source-check/health.mjs` + 0.7 WASM）**：
+    - 全链路 PASS（列表、搜索、详情、目录及真实图片字节 HTTP 200/206）：`zh.guazimanhua` v3、`zh.zaimanhua` v2、`zh.komiic` v4、`zh.ho5ho` v3、`zh.zerobywns` v12（5 源）。
+    - 部分通过：`zh.mkzhan` v2（列表/搜索/详情/983 章/首章 14 页 WebP 206 通过，最新章为 VIP 受限）；`zh.dingmanhua` v2（列表/搜索/详情/目录/页表解析通过，上游图片 CDN 当前返回 HTTP 522）。
+    - 上游防护拦截（CLI 环境）：`zh.baozimh2` v9 与 `zh.godamanga` v11（列表/搜索/详情通过，`v2.apikk.top` 触发 Cloudflare 验证）；`zh.baozimh1` v7（触发 Cloudflare 验证）。
+  - **未验证项**：其余需登录/地区/防护限制源的实站全链路阅读，以及 Aidoku 0.9 真机端逐源更新与阅读体验。
+- 发布状态：上一轮新版列表格式迁移已提交为 `8dda8d0` 并通过 [GitHub Actions Run `48910592432`](https://github.com/umuo/aidoku-zh-sources/actions/runs/48910592432)；本轮 24 源 0.7+ 迁移产物已完成本地打包与验证，待本次推送至 `main` 后核对 Actions 结果。
+- 常用构建与验证命令（仓库相对路径，需 Rust stable + `wasm32-unknown-unknown`、Python 3、Node.js 22）：
+  - 全量编译：`cargo build --workspace --target wasm32-unknown-unknown --release`
+  - 打包指定源：`python3 tools/source-check/package.py zh.guazimanhua`（如需复用同版本追加 `--allow-same-version`）
+  - 回归测试：`npm ci --prefix tools/source-check --ignore-scripts --no-audit --no-fund && node --test src/rust/zh.baozimh2/tests/reader.test.mjs tools/source-check/*.test.mjs`
+  - 单源实站检查：`node tools/source-check/health.mjs zh.guazimanhua`
+- 下一步：推送后确认 GitHub Actions 校验与部署通过，由用户在 Aidoku 0.9 中刷新图源列表并更新体验新版图源。
+
 ## 图源列表转换为 Aidoku 新版订阅格式
 
 - 更新时间：2026-12-12 09:05（北京时间）。任务状态：**24 个已发布图源索引、打包与校验工具、CI 及 README 均已切换为 Aidoku 新版图源列表格式（本地已完成验证，待提交推送与设备端更新订阅测试）**。
@@ -79,7 +104,7 @@
 
 | 位置                                         | 用途                                                 |
 | -------------------------------------------- | ---------------------------------------------------- |
-| `src/rust/zh.*`                              | 独立 Rust 图源 crate，主体实现使用旧版 Aidoku SDK    |
+| `src/rust/zh.*`                              | Rust 图源 crate（24 个已发布源已统一迁移至 Aidoku 0.7+ / `aidoku-rs 0.3` Workspace） |
 | `src/as/zh.*`                                | 两份已标记弃用的 AssemblyScript 图源                 |
 | `res/source.json`                            | 图源 ID、名称、发布版本、站点地址等资源信息          |
 | `public/sources/`                            | 实际供用户下载的 `.aix` 安装包                       |
@@ -232,6 +257,7 @@ git diff --check
 
 - 2026-10-28：完成包子漫画 2 v7 修复和发布；用户确认设备端可读。
 - 2026-10-28：建立跨电脑交接文档与每次推送前更新规则。
+- 2026-12-12：将全部 24 个已发布图源由 Aidoku 0.6 旧版 SDK 迁移至 Aidoku 0.7+（`aidoku-rs 0.3` / `AidokuRunner`），建立统一 Cargo Workspace 与 0.7 宿主/CI 校验体系。
 - 2026-10-29：完成全部 32 项逐源审计，4 PASS / 6 FIXED / 22 SKIP；最终发布、远端安装包和 CDN 索引核对通过。
 
 ## 后续更新模板

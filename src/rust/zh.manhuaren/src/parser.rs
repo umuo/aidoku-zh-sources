@@ -1,137 +1,177 @@
 use aidoku::{
-	prelude::*,
-	std::{ArrayRef, ObjectRef, String, Vec},
-	Chapter, Manga, MangaContentRating, MangaStatus, MangaViewer, Page,
+	Chapter, ContentRating, Manga, MangaStatus, Page, PageContent, Viewer,
+	alloc::{String, Vec, format, string::ToString, vec},
 };
-use alloc::string::ToString;
+use serde_json::Value;
 
 use crate::helper;
 
-pub fn parse_manga_list(manga_list: ArrayRef) -> Vec<Manga> {
-	manga_list
-		.map(|manga| parse_manga(manga.as_object().unwrap()))
-		.collect::<Vec<Manga>>()
+pub fn parse_manga_list(manga_list: &[Value]) -> Vec<Manga> {
+	manga_list.iter().filter_map(parse_manga).collect()
 }
 
-pub fn parse_manga(manga: ObjectRef) -> Manga {
-	let id = manga.get("mangaId").as_int().unwrap().to_string();
-	let cover = manga.get("mangaCoverimageUrl").as_string().unwrap();
+pub fn parse_manga(manga: &Value) -> Option<Manga> {
+	let id = manga.get("mangaId").and_then(|v| {
+		v.as_i64()
+			.map(|n| n.to_string())
+			.or_else(|| v.as_str().map(str::to_string))
+	})?;
 	let cover = manga
 		.get("mangaPicimageUrl")
-		.as_string()
-		.unwrap_or(cover)
-		.read();
-	let title = manga.get("mangaName").as_string().unwrap().read();
+		.and_then(Value::as_str)
+		.filter(|s| !s.is_empty())
+		.or_else(|| {
+			manga
+				.get("mangaCoverimageUrl")
+				.and_then(Value::as_str)
+				.filter(|s| !s.is_empty())
+		})
+		.map(str::to_string);
+	let title = manga
+		.get("mangaName")
+		.and_then(Value::as_str)
+		.unwrap_or_default()
+		.to_string();
 	let author = manga
 		.get("mangaAuthor")
-		.as_string()
-		.unwrap()
-		.read()
-		.trim()
-		.to_string();
-	let artist = String::from("");
+		.and_then(Value::as_str)
+		.map(str::trim)
+		.filter(|s| !s.is_empty())
+		.map(str::to_string);
 	let description = manga
 		.get("mangaIntro")
-		.as_string()
-		.unwrap_or_default()
-		.read();
-	let url = manga.get("shareUrl").as_string().unwrap_or_default().read();
-	let categories = manga
+		.and_then(Value::as_str)
+		.filter(|s| !s.is_empty())
+		.map(str::to_string);
+	let url = manga
+		.get("shareUrl")
+		.and_then(Value::as_str)
+		.filter(|s| !s.is_empty())
+		.map(str::to_string);
+	let tags: Vec<String> = manga
 		.get("mangaTheme")
-		.as_string()
-		.unwrap()
-		.read()
-		.split(" ")
-		.map(|category| category.to_string())
-		.filter(|category| !category.is_empty())
-		.collect::<Vec<String>>();
-	let status = match manga.get("mangaIsOver").as_int().unwrap_or(-1) {
+		.and_then(Value::as_str)
+		.map(|theme| {
+			theme
+				.split(' ')
+				.map(str::to_string)
+				.filter(|category| !category.is_empty())
+				.collect()
+		})
+		.unwrap_or_default();
+	let status = match manga
+		.get("mangaIsOver")
+		.and_then(Value::as_i64)
+		.unwrap_or(-1)
+	{
 		0 => MangaStatus::Ongoing,
 		1 => MangaStatus::Completed,
 		_ => MangaStatus::Unknown,
 	};
-	let nsfw = MangaContentRating::Safe;
-	let viewer = MangaViewer::Rtl;
-	Manga {
-		id,
-		cover,
+
+	Some(Manga {
+		key: id,
 		title,
-		author,
-		artist,
+		cover,
+		authors: author.map(|a| vec![a]),
 		description,
 		url,
-		categories,
+		tags: (!tags.is_empty()).then_some(tags),
 		status,
-		nsfw,
-		viewer,
-	}
+		content_rating: ContentRating::Safe,
+		viewer: Viewer::RightToLeft,
+		..Default::default()
+	})
 }
 
-pub fn parse_chapter_list(manga: ObjectRef) -> Vec<Chapter> {
-	let words = manga.get("mangaWords").as_array().unwrap();
-	let rolls = manga.get("mangaRolls").as_array().unwrap();
-	let episode = manga.get("mangaEpisode").as_array().unwrap();
+pub fn parse_chapter_list(manga: &Value) -> Vec<Chapter> {
 	let mut chapters: Vec<Chapter> = Vec::new();
-	chapters.append(&mut parse_chapters(words));
-	chapters.append(&mut parse_chapters(rolls));
-	chapters.append(&mut parse_chapters(episode));
-	chapters.sort_by_key(|a| a.chapter.to_bits());
+	for key in ["mangaWords", "mangaRolls", "mangaEpisode"] {
+		if let Some(list) = manga.get(key).and_then(Value::as_array) {
+			chapters.extend(parse_chapters(list));
+		}
+	}
+	chapters.sort_by(|a, b| {
+		a.chapter_number
+			.unwrap_or(0.0)
+			.total_cmp(&b.chapter_number.unwrap_or(0.0))
+	});
 	chapters.reverse();
 	chapters
 }
 
-pub fn parse_chapters(chapter_list: ArrayRef) -> Vec<Chapter> {
+pub fn parse_chapters(chapter_list: &[Value]) -> Vec<Chapter> {
 	let mut chapters: Vec<Chapter> = Vec::new();
 
 	for item in chapter_list {
-		let item = item.as_object().unwrap();
-		let id = item.get("sectionId").as_int().unwrap().to_string();
-		let section_title = item.get("sectionTitle").as_string().unwrap().read();
-		let section_name = item.get("sectionName").as_string().unwrap().read();
-		let is_must_pay = item.get("isMustPay").as_int().unwrap_or_default();
+		let Some(id) = item.get("sectionId").and_then(|v| {
+			v.as_i64()
+				.map(|n| n.to_string())
+				.or_else(|| v.as_str().map(str::to_string))
+		}) else {
+			continue;
+		};
+		let section_title = item
+			.get("sectionTitle")
+			.and_then(Value::as_str)
+			.unwrap_or_default();
+		let section_name = item
+			.get("sectionName")
+			.and_then(Value::as_str)
+			.unwrap_or_default();
+		let is_must_pay = item
+			.get("isMustPay")
+			.and_then(Value::as_i64)
+			.unwrap_or_default();
 		let title = if section_title.is_empty() {
-			section_name
+			section_name.to_string()
 		} else if is_must_pay == 0 {
 			format!("{} {}", section_name, section_title)
 		} else {
-			format!("{} {} {}", "🔒", section_name, section_title)
+			format!("🔒 {} {}", section_name, section_title)
 		};
-		let chapter = item.get("sectionSort").as_float().unwrap_or_default() as f32;
-		let url = helper::gen_chapter_url(id.clone());
+		let chapter_number = item
+			.get("sectionSort")
+			.and_then(Value::as_f64)
+			.unwrap_or_default() as f32;
+		let url = helper::gen_chapter_url(&id);
 		chapters.push(Chapter {
-			id,
-			title,
-			chapter,
-			url,
+			key: id,
+			title: Some(title),
+			chapter_number: Some(chapter_number),
+			url: Some(url),
 			..Default::default()
-		})
+		});
 	}
 
 	chapters
 }
 
-pub fn parse_page_list(chapter: ObjectRef) -> Vec<Page> {
-	let list = chapter.get("mangaSectionImages").as_array().unwrap();
-	let host_list = chapter.get("hostList").as_array().unwrap();
-	let query = chapter.get("query").as_string().unwrap();
-	let mut pages: Vec<Page> = Vec::new();
+pub fn parse_page_list(chapter: &Value) -> Vec<Page> {
+	let Some(list) = chapter.get("mangaSectionImages").and_then(Value::as_array) else {
+		return Vec::new();
+	};
+	let Some(host) = chapter
+		.get("hostList")
+		.and_then(Value::as_array)
+		.and_then(|arr| arr.first())
+		.and_then(Value::as_str)
+	else {
+		return Vec::new();
+	};
+	let query = chapter
+		.get("query")
+		.and_then(Value::as_str)
+		.unwrap_or_default();
 
-	if host_list.is_empty() {
-		return pages;
-	}
-
-	let host = host_list.get(0).as_string().unwrap().read();
-
-	for (index, item) in list.enumerate() {
-		let item = item.as_string().unwrap().read();
-		let index = index as i32;
-		let url = format!("{}{}{}", host, item, query);
-		pages.push(Page {
-			index,
-			url,
-			..Default::default()
-		});
-	}
-
-	pages
+	list.iter()
+		.filter_map(|item| {
+			let path = item.as_str()?;
+			let url = format!("{}{}{}", host, path, query);
+			Some(Page {
+				content: PageContent::url(url),
+				..Default::default()
+			})
+		})
+		.collect()
 }

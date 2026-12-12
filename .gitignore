@@ -10,6 +10,7 @@ src/as/*/build
 src/as/*/node_modules
 
 src/rust/*/target
+/target
 
 tools/**/node_modules
 tools/**/__pycache__

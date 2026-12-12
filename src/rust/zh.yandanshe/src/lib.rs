@@ -1,254 +1,234 @@
 #![no_std]
-extern crate alloc;
 
 use aidoku::{
-	error::Result,
+	Chapter, ContentRating, FilterValue, ImageRequestProvider, Manga, MangaPageResult, MangaStatus,
+	Page, PageContent, PageContext, Result, Source, Viewer,
+	alloc::{String, Vec, string::ToString},
 	helpers::uri::encode_uri,
+	imports::net::Request,
 	prelude::*,
-	std::{
-		net::{HttpMethod, Request},
-		String, Vec,
-	},
-	Chapter, Filter, FilterType, Manga, MangaContentRating, MangaPageResult, MangaStatus,
-	MangaViewer, Page,
 };
-use alloc::string::ToString;
 
 const WWW_URL: &str = "https://yandanshe.com";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
-const FILTER_CATEGORY: [&str; 3] = ["", "bl", "bg"];
-const FILTER_STATUS: [&str; 3] = ["", "lz", "wj"];
-const FILTER_TAG: [&str; 12] = [
-	"",
-	"韓漫",
-	"會員專區",
-	"abo",
-	"幻想",
-	"職場",
-	"校園",
-	"娛樂圈",
-	"異世界",
-	"强制",
-	"台漫",
-	"百合",
-];
 const FILTER_SORT: [&str; 2] = ["time", "like"];
 
-#[get_manga_list]
-fn get_manga_list(filters: Vec<Filter>, page: i32) -> Result<MangaPageResult> {
-	let mut query = String::new();
-	let mut category = String::new();
-	let mut status = String::new();
-	let mut tag = String::new();
-	let mut sort = String::from("time");
+struct YanDanShe;
 
-	for filter in filters {
-		match filter.kind {
-			FilterType::Title => {
-				query = filter.value.as_string()?.read();
-			}
-			FilterType::Select => {
-				let index = filter.value.as_int()? as usize;
-				match filter.name.as_str() {
-					"分类" => {
-						category = FILTER_CATEGORY[index].to_string();
+impl Source for YanDanShe {
+	fn new() -> Self {
+		Self
+	}
+
+	fn get_search_manga_list(
+		&self,
+		query: Option<String>,
+		page: i32,
+		filters: Vec<FilterValue>,
+	) -> Result<MangaPageResult> {
+		let query = query.unwrap_or_default();
+		let mut category = String::new();
+		let mut status = String::new();
+		let mut tag = String::new();
+		let mut sort = String::from("time");
+
+		for filter in filters {
+			match filter {
+				FilterValue::Select { id, value } => match id.as_str() {
+					"category" => {
+						category = value;
 					}
-					"状态" => {
-						status = FILTER_STATUS[index].to_string();
+					"status" => {
+						status = value;
 					}
-					"标签" => {
-						tag = FILTER_TAG[index].to_string();
+					"tag" => {
+						tag = value;
 					}
 					_ => continue,
+				},
+				FilterValue::Sort { index, .. } => {
+					if let Some(s) = FILTER_SORT.get(index as usize) {
+						sort = (*s).to_string();
+					}
 				}
+				_ => continue,
 			}
-			FilterType::Sort => {
-				let value = match filter.value.as_object() {
-					Ok(value) => value,
-					Err(_) => continue,
+		}
+
+		if category.is_empty() || status.is_empty() {
+			category.clear();
+			status.clear();
+		}
+
+		let url = if query.is_empty() {
+			format!(
+				"{WWW_URL}/{category}{status}/page/{page}/?tag={}&sort={sort}",
+				encode_uri(tag.as_str())
+			)
+		} else {
+			format!("{WWW_URL}/page/{page}/?s={}", encode_uri(query.as_str()))
+		};
+		let html = Request::get(&url)?.html()?;
+		let mut entries = Vec::new();
+		if let Some(items) = html.select("article") {
+			for item in items {
+				let href = item
+					.select_first("h3>a")
+					.and_then(|node| node.attr("href"))
+					.unwrap_or_default();
+				let Some(key) = href.split('/').filter(|part| !part.is_empty()).next_back() else {
+					continue;
 				};
-				let index = value.get("index").as_int()? as usize;
-				sort = FILTER_SORT[index].to_string();
+				let cover = item
+					.select_first(".thumbnail>a>img")
+					.and_then(|node| node.attr("src"))
+					.filter(|s| !s.is_empty());
+				let title = item
+					.select_first("h3>a")
+					.and_then(|node| node.text())
+					.unwrap_or_default();
+				entries.push(Manga {
+					key: key.to_string(),
+					cover,
+					title,
+					..Default::default()
+				});
 			}
-			_ => continue,
 		}
-	}
 
-	if category.is_empty() || status.is_empty() {
-		category = String::new();
-		status = String::new();
-	}
-
-	let url = if query.is_empty() {
-		format!(
-			"{}/{}{}/page/{}/?tag={}&sort={}",
-			WWW_URL,
-			category,
-			status,
-			page,
-			encode_uri(tag),
-			sort
-		)
-	} else {
-		format!("{}/page/{}/?s={}", WWW_URL, page, encode_uri(query.clone()))
-	};
-	let html = Request::new(url, HttpMethod::Get).html()?;
-	let has_more = true;
-	let mut mangas: Vec<Manga> = Vec::new();
-
-	for item in html.select("article").array() {
-		let item = match item.as_node() {
-			Ok(node) => node,
-			Err(_) => continue,
-		};
-		let id = item
-			.select("h3>a")
-			.attr("href")
-			.read()
-			.split("/")
-			.map(|a| a.to_string())
-			.filter(|a| !a.is_empty())
-			.collect::<Vec<String>>()
-			.pop()
-			.unwrap();
-		let cover = item.select(".thumbnail>a>img").attr("src").read();
-		let title = item.select("h3>a").text().read();
-		mangas.push(Manga {
-			id,
-			cover,
-			title,
-			..Default::default()
-		});
-	}
-
-	Ok(MangaPageResult {
-		manga: mangas,
-		has_more,
-	})
-}
-
-#[get_manga_details]
-fn get_manga_details(id: String) -> Result<Manga> {
-	let url = format!("{}/{}", WWW_URL, id.clone());
-	let html = Request::new(url.clone(), HttpMethod::Get).html()?;
-	let title = html.select("h1.article-title").text().read();
-	let author = html
-		.select(".article-meta>.item-author")
-		.array()
-		.map(|a| a.as_node().unwrap().text().read())
-		.collect::<Vec<String>>()
-		.join(", ");
-	let artist = String::new();
-	let description = html
-		.select(".article-content>blockquote>p:nth-child(2)")
-		.text()
-		.read()
-		.replace("內容簡介：", "");
-	let mut categories = html
-		.select(".article-meta>.item-cat>a")
-		.text()
-		.read()
-		.trim()
-		.split("·")
-		.map(|a| a.to_string())
-		.collect::<Vec<String>>();
-	let mut tags = html
-		.select(".article-tags>.inner>a")
-		.array()
-		.map(|a| a.as_node().unwrap().text().read())
-		.collect::<Vec<String>>();
-	let status = match categories.pop().unwrap().to_string().as_str() {
-		"連載" => MangaStatus::Ongoing,
-		"完結" => MangaStatus::Completed,
-		_ => MangaStatus::Unknown,
-	};
-	let nsfw = MangaContentRating::Nsfw;
-	let viewer = MangaViewer::Rtl;
-	categories.append(&mut tags);
-
-	Ok(Manga {
-		id,
-		cover: String::new(),
-		title,
-		author,
-		artist,
-		description,
-		url,
-		categories,
-		status,
-		nsfw,
-		viewer,
-	})
-}
-
-#[get_chapter_list]
-fn get_chapter_list(id: String) -> Result<Vec<Chapter>> {
-	let url = format!("{}/{}", WWW_URL, id.clone());
-	let html = Request::new(url.clone(), HttpMethod::Get).html()?;
-	let list = html.select(".list>*").array();
-	let mut chapters: Vec<Chapter> = Vec::new();
-
-	if list.len() == 0 {
-		let id = String::from("1");
-		let title = format!("第 {} 话", id);
-		let chapter = 1 as f32;
-		let url = format!("{}/{}/", url, id);
-		chapters.push(Chapter {
-			id,
-			title,
-			chapter,
-			url,
-			..Default::default()
-		});
-	} else {
-		for (index, item) in list.enumerate() {
-			let item = match item.as_node() {
-				Ok(item) => item,
-				Err(_) => continue,
-			};
-			let id = item.text().read().trim().to_string();
-			let title = format!("第 {} 话", id);
-			let chapter = (index + 1) as f32;
-			let url = format!("{}/{}/", url, id);
-			chapters.push(Chapter {
-				id,
-				title,
-				chapter,
-				url,
-				..Default::default()
-			});
-		}
-		chapters.reverse();
-	}
-
-	Ok(chapters)
-}
-
-#[get_page_list]
-fn get_page_list(manga_id: String, chapter_id: String) -> Result<Vec<Page>> {
-	let url = format!("{}/{}/{}/", WWW_URL, manga_id.clone(), chapter_id.clone());
-	let html = Request::new(url.clone(), HttpMethod::Get).html()?;
-	let mut pages: Vec<Page> = Vec::new();
-
-	for (index, item) in html.select(".article-content>p>img").array().enumerate() {
-		let item = match item.as_node() {
-			Ok(node) => node,
-			Err(_) => continue,
-		};
-		let index = index as i32;
-		let url = item.attr("data-src").read().trim().to_string();
-		pages.push(Page {
-			index,
-			url,
-			..Default::default()
+		Ok(MangaPageResult {
+			entries,
+			has_next_page: true,
 		})
 	}
 
-	Ok(pages)
+	fn get_manga_update(
+		&self,
+		mut manga: Manga,
+		needs_details: bool,
+		needs_chapters: bool,
+	) -> Result<Manga> {
+		let url = format!("{WWW_URL}/{}", manga.key);
+		let html = Request::get(&url)?.html()?;
+
+		if needs_details {
+			if let Some(title) = html
+				.select_first("h1.article-title")
+				.and_then(|node| node.text())
+				.filter(|s| !s.is_empty())
+			{
+				manga.title = title;
+			}
+			let authors: Vec<String> = html
+				.select(".article-meta>.item-author")
+				.map(|items| {
+					items
+						.into_iter()
+						.filter_map(|node| node.text())
+						.filter(|s| !s.is_empty())
+						.collect()
+				})
+				.unwrap_or_default();
+			manga.authors = (!authors.is_empty()).then_some(authors);
+			manga.description = html
+				.select_first(".article-content>blockquote>p:nth-child(2)")
+				.and_then(|node| node.text())
+				.map(|t| t.replace("內容簡介：", ""))
+				.filter(|s| !s.is_empty());
+			let mut categories: Vec<String> = html
+				.select_first(".article-meta>.item-cat>a")
+				.and_then(|node| node.text())
+				.map(|text| {
+					text.trim()
+						.split('·')
+						.map(|part| part.trim().to_string())
+						.filter(|s| !s.is_empty())
+						.collect()
+				})
+				.unwrap_or_default();
+			let status = match categories.pop().as_deref() {
+				Some("連載") => MangaStatus::Ongoing,
+				Some("完結") => MangaStatus::Completed,
+				_ => MangaStatus::Unknown,
+			};
+			if let Some(tag_nodes) = html.select(".article-tags>.inner>a") {
+				for node in tag_nodes {
+					if let Some(tag) = node.text().filter(|s| !s.is_empty()) {
+						categories.push(tag);
+					}
+				}
+			}
+			manga.tags = (!categories.is_empty()).then_some(categories);
+			manga.url = Some(url.clone());
+			manga.status = status;
+			manga.content_rating = ContentRating::NSFW;
+			manga.viewer = Viewer::RightToLeft;
+		}
+
+		if needs_chapters {
+			let mut chapters = Vec::new();
+			if let Some(list) = html.select(".list>*") {
+				for (index, item) in list.into_iter().enumerate() {
+					let ch_id = item
+						.text()
+						.map(|t| t.trim().to_string())
+						.unwrap_or_default();
+					if ch_id.is_empty() {
+						continue;
+					}
+					chapters.push(Chapter {
+						title: Some(format!("第 {ch_id} 话")),
+						url: Some(format!("{url}/{ch_id}/")),
+						key: ch_id,
+						chapter_number: Some((index + 1) as f32),
+						..Default::default()
+					});
+				}
+			}
+			if chapters.is_empty() {
+				chapters.push(Chapter {
+					key: String::from("1"),
+					title: Some(String::from("第 1 话")),
+					chapter_number: Some(1.0),
+					url: Some(format!("{url}/1/")),
+					..Default::default()
+				});
+			} else {
+				chapters.reverse();
+			}
+			manga.chapters = Some(chapters);
+		}
+
+		Ok(manga)
+	}
+
+	fn get_page_list(&self, manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
+		let url = format!("{WWW_URL}/{}/{}/", manga.key, chapter.key);
+		let html = Request::get(&url)?.html()?;
+		let mut pages = Vec::new();
+		if let Some(items) = html.select(".article-content>p>img") {
+			for item in items {
+				if let Some(src) = item.attr("data-src") {
+					let url = src.trim().to_string();
+					if !url.is_empty() {
+						pages.push(Page {
+							content: PageContent::url(url),
+							..Default::default()
+						});
+					}
+				}
+			}
+		}
+		Ok(pages)
+	}
 }
 
-#[modify_image_request]
-fn modify_image_request(request: Request) {
-	request.header("Referer", WWW_URL).header("User-Agent", UA);
+impl ImageRequestProvider for YanDanShe {
+	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
+		Ok(Request::get(url)?
+			.header("Referer", WWW_URL)
+			.header("User-Agent", UA))
+	}
 }
+
+register_source!(YanDanShe, ImageRequestProvider);

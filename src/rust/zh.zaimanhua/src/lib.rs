@@ -1,343 +1,315 @@
 #![no_std]
-extern crate alloc;
 
 use aidoku::{
-	error::Result,
+	AidokuError, Chapter, ContentRating, FilterValue, Listing, ListingProvider, Manga,
+	MangaPageResult, MangaStatus, Page, PageContent, Result, Source, Viewer,
+	alloc::{String, Vec, string::ToString},
 	helpers::uri::encode_uri,
+	imports::net::Request,
 	prelude::*,
-	std::{
-		net::{HttpMethod, Request},
-		String, Vec,
-	},
-	Chapter, Filter, FilterType, Listing, Manga, MangaContentRating, MangaPageResult, MangaStatus,
-	MangaViewer, Page,
 };
-use alloc::string::ToString;
+use serde_json::Value;
 
 const WWW_URL: &str = "https://m.zaimanhua.com";
 const API_URL: &str = "https://manhua.zaimanhua.com/api/v1";
 const APP_URL: &str = "https://manhua.zaimanhua.com/app/v1";
 const V4_APP_URL: &str = "https://v4api.zaimanhua.com/app/v1";
 
-const FILTER_STATUS: [&str; 3] = ["0", "1", "2"];
-const FILTER_AUDIENCE: [&str; 4] = ["0", "3262", "3263", "3264"];
-const FILTER_THEME: [&str; 23] = [
-	"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "13", "14", "15", "16", "17", "18",
-	"19", "20", "21", "22", "23", "24",
-];
-const FILTER_CATE: [&str; 3] = ["0", "1", "2"];
-const FILTER_FIRST_LETTER: [&str; 28] = [
-	"", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
-	"s", "t", "u", "v", "w", "x", "y", "z", "9",
-];
-const FILTER_SORT_TYPE: [&str; 1] = ["0"];
+struct ZaiManhua;
 
-#[get_manga_list]
-fn get_manga_list(filters: Vec<Filter>, page: i32) -> Result<MangaPageResult> {
-	let mut query = String::new();
-	let mut status = String::from("0");
-	let mut audience = String::from("0");
-	let mut theme = String::from("0");
-	let mut cate = String::from("0");
-	let mut first_letter = String::from("");
-	let mut sort_type = String::from("0");
+impl Source for ZaiManhua {
+	fn new() -> Self {
+		Self
+	}
 
-	for filter in filters {
-		match filter.kind {
-			FilterType::Title => {
-				query = filter.value.as_string()?.read();
-			}
-			FilterType::Select => {
-				let index = filter.value.as_int()? as usize;
-				match filter.name.as_str() {
-					"状态" => {
-						status = FILTER_STATUS[index].to_string();
+	fn get_search_manga_list(
+		&self,
+		query: Option<String>,
+		page: i32,
+		filters: Vec<FilterValue>,
+	) -> Result<MangaPageResult> {
+		let query = query.unwrap_or_default();
+		let mut status = String::from("0");
+		let mut audience = String::from("0");
+		let mut theme = String::from("0");
+		let mut cate = String::from("0");
+		let mut first_letter = String::new();
+		let sort_type = "0";
+
+		for filter in filters {
+			if let FilterValue::Select { id, value } = filter {
+				match id.as_str() {
+					"status" => {
+						status = value;
 					}
-					"受众" => {
-						audience = FILTER_AUDIENCE[index].to_string();
+					"audience" => {
+						audience = value;
 					}
-					"题材" => {
-						theme = FILTER_THEME[index].to_string();
+					"theme" => {
+						theme = value;
 					}
-					"类别" => {
-						cate = FILTER_CATE[index].to_string();
+					"cate" => {
+						cate = value;
 					}
-					"字母" => {
-						first_letter = FILTER_FIRST_LETTER[index].to_string();
+					"firstLetter" => {
+						first_letter = value;
 					}
 					_ => continue,
 				}
 			}
-			FilterType::Sort => {
-				let value = match filter.value.as_object() {
-					Ok(value) => value,
-					Err(_) => continue,
-				};
-				let index = value.get("index").as_int()? as usize;
-				sort_type = FILTER_SORT_TYPE[index].to_string();
+		}
+
+		let url = if query.is_empty() {
+			format!(
+				"{API_URL}/comic1/filter?sortType={sort_type}&page={page}&size=18&status={status}&audience={audience}&theme={theme}&cate={cate}&firstLetter={first_letter}"
+			)
+		} else {
+			format!(
+				"{APP_URL}/search/index?keyword={}&source=0&page={page}&size=20",
+				encode_uri(query.as_str())
+			)
+		};
+
+		let json: Value = Request::get(&url)?.json_owned()?;
+		let data = json
+			.get("data")
+			.and_then(Value::as_object)
+			.ok_or_else(|| AidokuError::message("Missing data object"))?;
+
+		let mut entries = Vec::new();
+		if query.is_empty() {
+			if let Some(list) = data.get("comicList").and_then(Value::as_array) {
+				for item in list {
+					let Some(id) = item.get("id").and_then(Value::as_i64) else {
+						continue;
+					};
+					let cover = item
+						.get("cover")
+						.and_then(Value::as_str)
+						.filter(|s| !s.is_empty())
+						.map(ToString::to_string);
+					let title = item
+						.get("name")
+						.and_then(Value::as_str)
+						.unwrap_or_default()
+						.to_string();
+					entries.push(Manga {
+						key: id.to_string(),
+						cover,
+						title,
+						..Default::default()
+					});
+				}
 			}
-			_ => continue,
+		} else if let Some(list) = data.get("list").and_then(Value::as_array) {
+			for item in list {
+				let Some(id) = item.get("id").and_then(Value::as_i64) else {
+					continue;
+				};
+				let cover = item
+					.get("cover")
+					.and_then(Value::as_str)
+					.filter(|s| !s.is_empty())
+					.map(ToString::to_string);
+				let title = item
+					.get("title")
+					.and_then(Value::as_str)
+					.unwrap_or_default()
+					.to_string();
+				entries.push(Manga {
+					key: id.to_string(),
+					cover,
+					title,
+					..Default::default()
+				});
+			}
 		}
-	}
 
-	let url = if query.is_empty() {
-		format!("{}/comic1/filter?sortType={}&page={}&size=18&status={}&audience={}&theme={}&cate={}&firstLetter={}",
-			API_URL, sort_type, page, status, audience, theme, cate, first_letter)
-	} else {
-		format!(
-			"{}/search/index?keyword={}&source=0&page={}&size=20",
-			APP_URL,
-			encode_uri(query.clone()),
-			page
-		)
-	};
-
-	let json = Request::new(url, HttpMethod::Get).json()?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let mut mangas: Vec<Manga> = Vec::new();
-
-	if query.is_empty() {
-		let list = data.get("comicList").as_array()?;
-
-		for item in list {
-			let item = match item.as_object() {
-				Ok(item) => item,
-				Err(_) => continue,
-			};
-			let id = item.get("id").as_int()?.to_string();
-			let cover = item.get("cover").as_string()?.read();
-			let title = item.get("name").as_string()?.read();
-			mangas.push(Manga {
-				id,
-				cover,
-				title,
-				..Default::default()
-			});
-		}
-	} else {
-		let list = data.get("list").as_array()?;
-
-		for item in list {
-			let item = match item.as_object() {
-				Ok(item) => item,
-				Err(_) => continue,
-			};
-			let id = item.get("id").as_int()?.to_string();
-			let cover = item.get("cover").as_string()?.read();
-			let title = item.get("title").as_string()?.read();
-			mangas.push(Manga {
-				id,
-				cover,
-				title,
-				..Default::default()
-			});
-		}
-	}
-
-	Ok(MangaPageResult {
-		manga: mangas,
-		has_more: true,
-	})
-}
-
-#[get_manga_listing]
-fn get_manga_listing(listing: Listing, page: i32) -> Result<MangaPageResult> {
-	let mut cate = String::new();
-	let mut duration = String::new();
-
-	match listing.name.as_str() {
-		"周人气排行" => {
-			cate.push_str("1");
-			duration.push_str("1");
-		}
-		"月人气排行" => {
-			cate.push_str("1");
-			duration.push_str("2");
-		}
-		"总人气排行" => {
-			cate.push_str("1");
-			duration.push_str("3");
-		}
-		"周点击排行" => {
-			cate.push_str("2");
-			duration.push_str("1");
-		}
-		"月点击排行" => {
-			cate.push_str("2");
-			duration.push_str("2");
-		}
-		"总点击排行" => {
-			cate.push_str("2");
-			duration.push_str("3");
-		}
-		_ => return get_manga_list(Vec::new(), page),
-	}
-
-	let url = format!("{}/comic1/rank_list?channel=pc&app_name=zmh&version=1.0.0&page={}&size=10&duration={}&cate={}&tag=0&theme=0",
-		API_URL, page, duration, cate);
-	let json = Request::new(url, HttpMethod::Get).json()?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let list = data.get("list").as_array()?;
-	let mut mangas: Vec<Manga> = Vec::new();
-
-	for item in list {
-		let item = match item.as_object() {
-			Ok(item) => item,
-			Err(_) => continue,
-		};
-		let id = item.get("comic_id").as_int()?.to_string();
-		let cover = item.get("cover").as_string()?.read();
-		let title = item.get("title").as_string()?.read();
-		mangas.push(Manga {
-			id,
-			cover,
-			title,
-			..Default::default()
-		});
-	}
-
-	Ok(MangaPageResult {
-		manga: mangas,
-		has_more: true,
-	})
-}
-
-#[get_manga_details]
-fn get_manga_details(id: String) -> Result<Manga> {
-	let url = format!("{}/comic/detail/{}", V4_APP_URL, id.clone());
-	let json = Request::new(url, HttpMethod::Get).json()?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let data = data.get("data").as_object()?;
-	let cover = data.get("cover").as_string()?.read();
-	let title = data.get("title").as_string()?.read();
-	let authors = data.get("authors").as_array()?;
-	let author = authors
-		.map(|a| {
-			a.as_object()
-				.unwrap()
-				.get("tag_name")
-				.as_string()
-				.unwrap()
-				.read()
+		let has_next_page = !entries.is_empty();
+		Ok(MangaPageResult {
+			entries,
+			has_next_page,
 		})
-		.collect::<Vec<String>>()
-		.join(", ");
-	let artist = String::new();
-	let description = data.get("description").as_string()?.read();
-	let url = format!("{}/pages/comic/detail?id={}", WWW_URL, id);
-	let categories = data
-		.get("types")
-		.as_array()?
-		.map(|a| {
-			a.as_object()
-				.unwrap()
-				.get("tag_name")
-				.as_string()
-				.unwrap()
-				.read()
-		})
-		.collect::<Vec<String>>();
-	let status = match data
-		.get("status")
-		.as_array()?
-		.get(0)
-		.as_object()?
-		.get("tag_name")
-		.as_string()?
-		.read()
-		.as_str()
-	{
-		"连载中" => MangaStatus::Ongoing,
-		"已完结" => MangaStatus::Completed,
-		_ => MangaStatus::Unknown,
-	};
-	let nsfw = MangaContentRating::Safe;
-	let viewer = MangaViewer::Rtl;
+	}
 
-	Ok(Manga {
-		id,
-		cover,
-		title,
-		author,
-		artist,
-		description,
-		url,
-		categories,
-		status,
-		nsfw,
-		viewer,
-	})
-}
+	fn get_manga_update(
+		&self,
+		mut manga: Manga,
+		needs_details: bool,
+		needs_chapters: bool,
+	) -> Result<Manga> {
+		let id = manga.key.clone();
+		let url = format!("{V4_APP_URL}/comic/detail/{id}");
+		let json: Value = Request::get(&url)?.json_owned()?;
+		let data = json
+			.get("data")
+			.and_then(|d| d.get("data"))
+			.and_then(Value::as_object)
+			.ok_or_else(|| AidokuError::message("Missing comic detail data"))?;
 
-#[get_chapter_list]
-fn get_chapter_list(id: String) -> Result<Vec<Chapter>> {
-	let url = format!("{}/comic/detail/{}", V4_APP_URL, id.clone());
-	let json = Request::new(url, HttpMethod::Get).json()?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let data = data.get("data").as_object()?;
-	let chapter_list = data.get("chapters").as_array()?;
-	let chapter = chapter_list.get(0).as_object()?;
-	let list = chapter.get("data").as_array()?;
-	let len = list.len();
-	let mut chapters: Vec<Chapter> = Vec::new();
+		if needs_details {
+			manga.cover = data
+				.get("cover")
+				.and_then(Value::as_str)
+				.filter(|s| !s.is_empty())
+				.map(ToString::to_string);
+			if let Some(title) = data.get("title").and_then(Value::as_str) {
+				manga.title = title.to_string();
+			}
+			let authors: Vec<String> = data
+				.get("authors")
+				.and_then(Value::as_array)
+				.map(|list| {
+					list.iter()
+						.filter_map(|item| item.get("tag_name").and_then(Value::as_str))
+						.map(ToString::to_string)
+						.collect()
+				})
+				.unwrap_or_default();
+			manga.authors = (!authors.is_empty()).then_some(authors);
+			manga.description = data
+				.get("description")
+				.and_then(Value::as_str)
+				.filter(|s| !s.is_empty())
+				.map(ToString::to_string);
+			manga.url = Some(format!("{WWW_URL}/pages/comic/detail?id={id}"));
+			let tags: Vec<String> = data
+				.get("types")
+				.and_then(Value::as_array)
+				.map(|list| {
+					list.iter()
+						.filter_map(|item| item.get("tag_name").and_then(Value::as_str))
+						.map(ToString::to_string)
+						.collect()
+				})
+				.unwrap_or_default();
+			manga.tags = (!tags.is_empty()).then_some(tags);
+			manga.status = match data
+				.get("status")
+				.and_then(Value::as_array)
+				.and_then(|arr| arr.first())
+				.and_then(|item| item.get("tag_name"))
+				.and_then(Value::as_str)
+			{
+				Some("连载中") => MangaStatus::Ongoing,
+				Some("已完结") => MangaStatus::Completed,
+				_ => MangaStatus::Unknown,
+			};
+			manga.content_rating = ContentRating::Safe;
+			manga.viewer = Viewer::RightToLeft;
+		}
 
-	for (index, item) in list.enumerate() {
-		let item = match item.as_object() {
-			Ok(item) => item,
-			Err(_) => continue,
-		};
-		let chapter_id = item.get("chapter_id").as_int()?.to_string();
-		let title = item.get("chapter_title").as_string()?.read();
-		let chapter = (len - index) as f32;
+		if needs_chapters {
+			let mut chapters = Vec::new();
+			if let Some(list) = data
+				.get("chapters")
+				.and_then(Value::as_array)
+				.and_then(|groups| groups.first())
+				.and_then(|group| group.get("data"))
+				.and_then(Value::as_array)
+			{
+				let len = list.len();
+				for (index, item) in list.iter().enumerate() {
+					let Some(chapter_id) = item.get("chapter_id").and_then(Value::as_i64) else {
+						continue;
+					};
+					let chapter_key = chapter_id.to_string();
+					let title = item
+						.get("chapter_title")
+						.and_then(Value::as_str)
+						.map(ToString::to_string);
+					chapters.push(Chapter {
+						key: chapter_key.clone(),
+						title,
+						chapter_number: Some((len - index) as f32),
+						url: Some(format!(
+							"{WWW_URL}/pages/comic/page?comic_id={id}&chapter_id={chapter_key}"
+						)),
+						..Default::default()
+					});
+				}
+			}
+			manga.chapters = Some(chapters);
+		}
+
+		Ok(manga)
+	}
+
+	fn get_page_list(&self, manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
 		let url = format!(
-			"{}/pages/comic/page?comic_id={}&chapter_id={}",
-			WWW_URL,
-			id.clone(),
-			chapter_id.clone()
+			"{API_URL}/comic1/chapter/detail?channel=pc&app_name=zmh&version=1.0.0&comic_id={}&chapter_id={}",
+			manga.key, chapter.key
 		);
-		chapters.push(Chapter {
-			id: chapter_id,
-			title,
-			chapter,
-			url,
-			..Default::default()
-		});
+		let json: Value = Request::get(&url)?.json_owned()?;
+		let list = json
+			.get("data")
+			.and_then(|d| d.get("chapterInfo"))
+			.and_then(|c| c.get("page_url"))
+			.and_then(Value::as_array)
+			.ok_or_else(|| AidokuError::message("Missing page_url"))?;
+		let mut pages = Vec::new();
+		for item in list {
+			if let Some(url) = item.as_str() {
+				pages.push(Page {
+					content: PageContent::url(url),
+					..Default::default()
+				});
+			}
+		}
+		Ok(pages)
 	}
-
-	Ok(chapters)
 }
 
-#[get_page_list]
-fn get_page_list(manga_id: String, chapter_id: String) -> Result<Vec<Page>> {
-	let url =
-		format!(
-		"{}/comic1/chapter/detail?channel=pc&app_name=zmh&version=1.0.0&comic_id={}&chapter_id={}",
-		API_URL, manga_id.clone(), chapter_id.clone()
-	);
-	let json = Request::new(url, HttpMethod::Get).json()?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let data = data.get("chapterInfo").as_object()?;
-	let list = data.get("page_url").as_array()?;
-	let mut pages: Vec<Page> = Vec::new();
-
-	for (index, item) in list.enumerate() {
-		let item = match item.as_string() {
-			Ok(item) => item,
-			Err(_) => continue,
+impl ListingProvider for ZaiManhua {
+	fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
+		let (cate, duration) = match listing.name.as_str() {
+			"周人气排行" => ("1", "1"),
+			"月人气排行" => ("1", "2"),
+			"总人气排行" => ("1", "3"),
+			"周点击排行" => ("2", "1"),
+			"月点击排行" => ("2", "2"),
+			"总点击排行" => ("2", "3"),
+			_ => return self.get_search_manga_list(None, page, Vec::new()),
 		};
-		let index = index as i32;
-		let url = item.read();
-		pages.push(Page {
-			index,
-			url,
-			..Default::default()
+
+		let url = format!(
+			"{API_URL}/comic1/rank_list?channel=pc&app_name=zmh&version=1.0.0&page={page}&size=10&duration={duration}&cate={cate}&tag=0&theme=0"
+		);
+		let json: Value = Request::get(&url)?.json_owned()?;
+		let list = json
+			.get("data")
+			.and_then(|d| d.get("list"))
+			.and_then(Value::as_array)
+			.ok_or_else(|| AidokuError::message("Missing rank list"))?;
+		let mut entries = Vec::new();
+		for item in list {
+			let Some(id) = item.get("comic_id").and_then(Value::as_i64) else {
+				continue;
+			};
+			let cover = item
+				.get("cover")
+				.and_then(Value::as_str)
+				.filter(|s| !s.is_empty())
+				.map(ToString::to_string);
+			let title = item
+				.get("title")
+				.and_then(Value::as_str)
+				.unwrap_or_default()
+				.to_string();
+			entries.push(Manga {
+				key: id.to_string(),
+				cover,
+				title,
+				..Default::default()
+			});
+		}
+
+		let has_next_page = !entries.is_empty();
+		Ok(MangaPageResult {
+			entries,
+			has_next_page,
 		})
 	}
-
-	Ok(pages)
 }
+
+register_source!(ZaiManhua, ListingProvider);

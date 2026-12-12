@@ -1,232 +1,259 @@
 #![no_std]
-extern crate alloc;
-
-use aidoku::{
-	error::Result,
-	prelude::*,
-	std::{String, Vec},
-	Chapter, Filter, FilterType, Listing, Manga, MangaPageResult, Page,
-};
-use alloc::string::ToString;
 
 mod crypto;
 mod helper;
 mod parser;
 
-const FILTER_CATEGORY: [&str; 37] = [
-	"",
-	"嗶咔漢化",
-	"全彩",
-	"長篇",
-	"同人",
-	"短篇",
-	"圓神領域",
-	"碧藍幻想",
-	"CG雜圖",
-	"英語 ENG",
-	"生肉",
-	"純愛",
-	"百合花園",
-	"耽美花園",
-	"偽娘哲學",
-	"後宮閃光",
-	"扶他樂園",
-	"單行本",
-	"姐姐系",
-	"妹妹系",
-	"SM",
-	"性轉換",
-	"足の恋",
-	"人妻",
-	"NTR",
-	"強暴",
-	"非人類",
-	"艦隊收藏",
-	"Love Live",
-	"SAO 刀劍神域",
-	"Fate",
-	"東方",
-	"WEBTOON",
-	"禁書目錄",
-	"歐美",
-	"Cosplay",
-	"重口地帶",
-];
+use aidoku::{
+	AidokuError, Chapter, FilterValue, Listing, ListingProvider, Manga, MangaPageResult, Page,
+	Result, Source,
+	alloc::{String, Vec, string::ToString},
+	prelude::*,
+};
+use serde_json::Value;
+
 const FILTER_SORT: [&str; 4] = ["dd", "da", "ld", "vd"];
 
-#[get_manga_list]
-fn get_manga_list(filters: Vec<Filter>, page: i32) -> Result<MangaPageResult> {
-	let mut query = String::new();
-	let mut category = String::new();
-	let mut sort = String::from("dd");
+struct ManhuaBika;
 
-	for filter in filters {
-		match filter.kind {
-			FilterType::Title => {
-				query = filter.value.as_string()?.read();
-			}
-			FilterType::Select => {
-				let index = filter.value.as_int()? as usize;
-				match filter.name.as_str() {
-					"类别" => {
-						category = FILTER_CATEGORY[index].to_string();
+impl Source for ManhuaBika {
+	fn new() -> Self {
+		Self
+	}
+
+	fn get_search_manga_list(
+		&self,
+		query: Option<String>,
+		page: i32,
+		filters: Vec<FilterValue>,
+	) -> Result<MangaPageResult> {
+		let query = query.unwrap_or_default();
+		let mut category = String::new();
+		let mut sort = String::from("dd");
+
+		for filter in filters {
+			match filter {
+				FilterValue::Select { id, value } => {
+					if id == "category" {
+						category = value;
 					}
-					_ => continue,
 				}
+				FilterValue::Sort { index, .. } => {
+					if let Some(s) = FILTER_SORT.get(index as usize) {
+						sort = (*s).to_string();
+					}
+				}
+				_ => {}
 			}
-			FilterType::Sort => {
-				let value = match filter.value.as_object() {
-					Ok(value) => value,
-					Err(_) => continue,
-				};
-				let index = value.get("index").as_int()? as usize;
-				sort = FILTER_SORT[index].to_string();
+		}
+
+		let json = if query.is_empty() {
+			helper::get_json(&helper::gen_explore_url(&category, &sort, page))?
+		} else {
+			helper::search(&query, page)?
+		};
+
+		let comics = json
+			.get("data")
+			.and_then(|v| v.get("comics"))
+			.ok_or_else(|| AidokuError::message("Missing comics data"))?;
+		let list = comics
+			.get("docs")
+			.and_then(Value::as_array)
+			.map(Vec::as_slice)
+			.unwrap_or(&[]);
+
+		Ok(MangaPageResult {
+			entries: parser::parse_manga_list(list),
+			has_next_page: parser::has_more(comics),
+		})
+	}
+
+	fn get_manga_update(
+		&self,
+		mut manga: Manga,
+		needs_details: bool,
+		needs_chapters: bool,
+	) -> Result<Manga> {
+		if needs_details {
+			let url = helper::gen_manga_details_url(&manga.key);
+			let json = helper::get_json(&url)?;
+			let data = json
+				.get("data")
+				.ok_or_else(|| AidokuError::message("Missing details data"))?;
+			if let Some(parsed) = parser::parse_manga(data) {
+				manga.copy_from(parsed);
 			}
-			_ => continue,
+		}
+
+		if needs_chapters {
+			let mut page = 1;
+			let url = helper::gen_chapter_list_url(&manga.key, page);
+			let json = helper::get_json(&url)?;
+			let eps = json
+				.get("data")
+				.and_then(|v| v.get("eps"))
+				.ok_or_else(|| AidokuError::message("Missing eps data"))?;
+			let list = eps
+				.get("docs")
+				.and_then(Value::as_array)
+				.map(Vec::as_slice)
+				.unwrap_or(&[]);
+			let pages = eps.get("pages").and_then(Value::as_i64).unwrap_or(1) as i32;
+			let mut chapters = parser::parse_chapter_list(&manga.key, list);
+
+			while page < pages {
+				page += 1;
+				let next_url = helper::gen_chapter_list_url(&manga.key, page);
+				let next_json = helper::get_json(&next_url)?;
+				let next_list = next_json
+					.get("data")
+					.and_then(|v| v.get("eps"))
+					.and_then(|v| v.get("docs"))
+					.and_then(Value::as_array)
+					.map(Vec::as_slice)
+					.unwrap_or(&[]);
+				chapters.extend(parser::parse_chapter_list(&manga.key, next_list));
+			}
+
+			manga.chapters = Some(chapters);
+		}
+
+		Ok(manga)
+	}
+
+	fn get_page_list(&self, manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
+		let mut page = 1;
+		let url = helper::gen_page_list_url(&manga.key, &chapter.key, page);
+		let json = helper::get_json(&url)?;
+		let pages_obj = json
+			.get("data")
+			.and_then(|v| v.get("pages"))
+			.ok_or_else(|| AidokuError::message("Missing pages data"))?;
+		let list = pages_obj
+			.get("docs")
+			.and_then(Value::as_array)
+			.map(Vec::as_slice)
+			.unwrap_or(&[]);
+		let total_pages = pages_obj.get("pages").and_then(Value::as_i64).unwrap_or(1) as i32;
+		let mut page_list = parser::parse_page_list(list);
+
+		while page < total_pages {
+			page += 1;
+			let next_url = helper::gen_page_list_url(&manga.key, &chapter.key, page);
+			let next_json = helper::get_json(&next_url)?;
+			let next_list = next_json
+				.get("data")
+				.and_then(|v| v.get("pages"))
+				.and_then(|v| v.get("docs"))
+				.and_then(Value::as_array)
+				.map(Vec::as_slice)
+				.unwrap_or(&[]);
+			page_list.extend(parser::parse_page_list(next_list));
+		}
+
+		Ok(page_list)
+	}
+}
+
+impl ListingProvider for ManhuaBika {
+	fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
+		let mut rank_time = "";
+		let mut is_random = false;
+		let mut category = "";
+
+		match listing.id.as_str() {
+			"day" => {
+				rank_time = "H24";
+			}
+			"week" => {
+				rank_time = "D7";
+			}
+			"month" => {
+				rank_time = "D30";
+			}
+			"random" => {
+				is_random = true;
+			}
+			"recommend" => {
+				category = "大濕推薦";
+			}
+			"that-day" => {
+				category = "那年今天";
+			}
+			"everyone" => {
+				category = "大家都在看";
+			}
+			"official" => {
+				category = "官方都在看";
+			}
+			_ => match listing.name.as_str() {
+				"日榜" => {
+					rank_time = "H24";
+				}
+				"周榜" => {
+					rank_time = "D7";
+				}
+				"月榜" => {
+					rank_time = "D30";
+				}
+				"随机本子" => {
+					is_random = true;
+				}
+				"大湿推荐" => {
+					category = "大濕推薦";
+				}
+				"那年今天" => {
+					category = "那年今天";
+				}
+				"大家都在看" => {
+					category = "大家都在看";
+				}
+				"官方都在看" => {
+					category = "官方都在看";
+				}
+				_ => return self.get_search_manga_list(None, page, Vec::new()),
+			},
+		}
+
+		let url = if !rank_time.is_empty() {
+			helper::gen_rank_url(rank_time)
+		} else if is_random {
+			helper::gen_random_url()
+		} else {
+			helper::gen_explore_url(category, "dd", page)
+		};
+
+		let json = helper::get_json(&url)?;
+		let data = json
+			.get("data")
+			.ok_or_else(|| AidokuError::message("Missing listing data"))?;
+
+		if !rank_time.is_empty() || is_random {
+			let list = data
+				.get("comics")
+				.and_then(Value::as_array)
+				.map(Vec::as_slice)
+				.unwrap_or(&[]);
+			Ok(MangaPageResult {
+				entries: parser::parse_manga_list(list),
+				has_next_page: false,
+			})
+		} else {
+			let comics = data
+				.get("comics")
+				.ok_or_else(|| AidokuError::message("Missing comics data"))?;
+			let list = comics
+				.get("docs")
+				.and_then(Value::as_array)
+				.map(Vec::as_slice)
+				.unwrap_or(&[]);
+			Ok(MangaPageResult {
+				entries: parser::parse_manga_list(list),
+				has_next_page: parser::has_more(comics),
+			})
 		}
 	}
-
-	let json = if query.is_empty() {
-		helper::get_json(helper::gen_explore_url(category, sort, page))?
-	} else {
-		helper::search(query, page)?
-	};
-
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let data = data.get("comics").as_object()?;
-	let list = data.get("docs").as_array()?;
-
-	Ok(MangaPageResult {
-		manga: parser::parse_manga_list(list),
-		has_more: parser::has_more(data),
-	})
 }
 
-#[get_manga_listing]
-fn get_manga_listing(listing: Listing, page: i32) -> Result<MangaPageResult> {
-	let mut rank_time = String::new();
-	let mut is_random = false;
-	let mut category = String::new();
-	let sort = String::from("dd");
-
-	match listing.name.as_str() {
-		"日榜" => rank_time = String::from("H24"),
-		"周榜" => rank_time = String::from("D7"),
-		"月榜" => rank_time = String::from("D30"),
-		"随机本子" => is_random = true,
-		"大湿推荐" => category = String::from("大濕推薦"),
-		"那年今天" => category = String::from("那年今天"),
-		"大家都在看" => category = String::from("大家都在看"),
-		"官方都在看" => category = String::from("官方都在看"),
-		_ => return get_manga_list(Vec::new(), page),
-	};
-
-	let url = if !rank_time.is_empty() {
-		helper::gen_rank_url(rank_time.clone())
-	} else if is_random {
-		helper::gen_random_url()
-	} else if !category.is_empty() {
-		helper::gen_explore_url(category, sort, page)
-	} else {
-		String::new()
-	};
-
-	let json = helper::get_json(url)?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-
-	let mangas;
-	let has_more;
-
-	if !rank_time.is_empty() || is_random {
-		let list = data.get("comics").as_array()?;
-		mangas = parser::parse_manga_list(list);
-		has_more = false;
-	} else {
-		let data = data.get("comics").as_object()?;
-		let list = data.get("docs").as_array()?;
-		mangas = parser::parse_manga_list(list);
-		has_more = parser::has_more(data);
-	};
-
-	Ok(MangaPageResult {
-		manga: mangas,
-		has_more,
-	})
-}
-
-#[get_manga_details]
-fn get_manga_details(id: String) -> Result<Manga> {
-	let url = helper::gen_manga_details_url(id);
-	let json = helper::get_json(url)?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-
-	Ok(parser::parse_manga(data))
-}
-
-#[get_chapter_list]
-fn get_chapter_list(id: String) -> Result<Vec<Chapter>> {
-	let mut page = 1;
-	let url = helper::gen_chapter_list_url(id.clone(), page);
-	let json = helper::get_json(url)?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let data = data.get("eps").as_object()?;
-	let list = data.get("docs").as_array()?;
-	let pages = data.get("pages").as_int()? as i32;
-	let mut chapters = parser::parse_chapter_list(id.clone(), list);
-
-	while page < pages {
-		page += 1;
-		let next_page_chapters = get_chapter_list_by_page(id.clone(), page);
-		chapters = [chapters, next_page_chapters].concat();
-	}
-
-	Ok(chapters)
-}
-
-fn get_chapter_list_by_page(id: String, page: i32) -> Vec<Chapter> {
-	let url = helper::gen_chapter_list_url(id.clone(), page);
-	let json = helper::get_json(url).unwrap();
-	let data = json.as_object().unwrap();
-	let data = data.get("data").as_object().unwrap();
-	let data = data.get("eps").as_object().unwrap();
-	let list = data.get("docs").as_array().unwrap();
-
-	parser::parse_chapter_list(id, list)
-}
-
-#[get_page_list]
-fn get_page_list(manga_id: String, chapter_id: String) -> Result<Vec<Page>> {
-	let mut page = 1;
-	let url = helper::gen_page_list_url(manga_id.clone(), chapter_id.clone(), page);
-	let json = helper::get_json(url)?;
-	let data = json.as_object()?;
-	let data = data.get("data").as_object()?;
-	let data = data.get("pages").as_object()?;
-	let list = data.get("docs").as_array()?;
-	let pages = data.get("pages").as_int()? as i32;
-	let mut page_list = parser::parse_page_list(list, 0);
-
-	while page < pages {
-		page += 1;
-		let next_page_page_list = get_page_list_by_page(manga_id.clone(), chapter_id.clone(), page);
-		page_list = [page_list, next_page_page_list].concat();
-	}
-
-	Ok(page_list)
-}
-
-fn get_page_list_by_page(manga_id: String, chapter_id: String, page: i32) -> Vec<Page> {
-	let url = helper::gen_page_list_url(manga_id.clone(), chapter_id.clone(), page);
-	let json = helper::get_json(url).unwrap();
-	let data = json.as_object().unwrap();
-	let data = data.get("data").as_object().unwrap();
-	let data = data.get("pages").as_object().unwrap();
-	let list = data.get("docs").as_array().unwrap();
-	let limit = data.get("limit").as_int().unwrap() as i32;
-
-	parser::parse_page_list(list, (page - 1) * limit)
-}
+register_source!(ManhuaBika, ListingProvider);

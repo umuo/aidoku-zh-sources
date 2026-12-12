@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createCipheriv } from "node:crypto";
 import test from "node:test";
-import { createHost } from "./host.mjs";
+import { createHostV7 } from "./host-v7.mjs";
 
 const result = spawnSync("python3", [
   "-c",
-  'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile("public/sources/zh.copymanga-v13.aix").read("Payload/main.wasm"))',
+  'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile("public/sources/zh.copymanga-v14.aix").read("Payload/main.wasm"))',
 ]);
 assert.equal(result.status, 0);
 const key = "0123456789abcdef";
@@ -17,7 +17,7 @@ function encrypt(data) {
   return iv + Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]).toString("hex");
 }
 function hostFor(resolve) {
-  return createHost(result.stdout, {
+  return createHostV7(result.stdout, {
     transport(request) {
       const data = resolve(request);
       return {
@@ -44,7 +44,7 @@ test("拷贝漫画使用服务器要求的 APP 3.0.0 请求头", () => {
       },
     };
   });
-  assert.equal(host.call("get_manga_list", []).manga[0].id, "sample");
+  assert.equal(host.getSearchMangaList(null, 1, []).entries[0].key, "sample");
 });
 
 test("拷贝漫画兼容新 ccz 和旧 ccx 密钥、单双引号及空白变化", () => {
@@ -60,7 +60,7 @@ test("拷贝漫画兼容新 ccz 和旧 ccx 密钥、单双引号及空白变化"
           }
         : `<script>${declaration}</script>`,
     );
-    assert.equal(host.call("get_chapter_list", { id: "sample" })[0].id, uuid);
+    assert.equal(host.getMangaUpdate({ key: "sample" }, false, true).chapters[0].key, uuid);
   }
 });
 
@@ -69,7 +69,7 @@ test("拷贝漫画使用新 ccz 或旧 ccy 解密真实格式的图片列表", (
     const html = `<script>var ${variable} = '${key}';</script><div contentKey="${encrypt([{ url: "https://images.example/page.webp" }])}"></div>`;
     const host = hostFor(() => html);
     assert.equal(
-      host.call("get_page_list", { id: uuid, mangaId: "sample" })[0].url,
+      host.getPageList({ key: "sample" }, { key: uuid })[0].url,
       "https://images.example/page.webp",
     );
   }
@@ -77,7 +77,7 @@ test("拷贝漫画使用新 ccz 或旧 ccy 解密真实格式的图片列表", (
 
 test("拷贝漫画缺少密钥、无效密文和受限空目录返回错误，不触发 WASM 崩溃", () => {
   const host = hostFor(() => "<html>No key</html>");
-  assert.throws(() => host.call("get_chapter_list", { id: "sample" }), /returned an error/);
+  assert.throws(() => host.getMangaUpdate({ key: "sample" }, false, true));
   for (const payload of [
     "short",
     "invalidinvalid00not-hex",
@@ -86,6 +86,6 @@ test("拷贝漫画缺少密钥、无效密文和受限空目录返回错误，�
     const host = hostFor((request) =>
       request.url.includes("/comicdetail/") ? { code: 200, results: payload } : `<script>var ccz='${key}';</script>`,
     );
-    assert.throws(() => host.call("get_chapter_list", { id: "sample" }), /returned an error/);
+    assert.throws(() => host.getMangaUpdate({ key: "sample" }, false, true));
   }
 });

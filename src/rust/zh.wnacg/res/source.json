@@ -1,24 +1,17 @@
 {
   "info": {
     "id": "zh.wnacg",
-    "lang": "zh",
     "name": "绅士漫画",
-    "version": 5,
+    "version": 6,
     "url": "https://www.wnacg.buzz",
-    "nsfw": 2
+    "contentRating": 2,
+    "languages": ["zh"],
+    "minAppVersion": "0.7.0"
   },
   "listings": [
-    {
-      "name": "CG画集"
-    },
-    {
-      "name": "3D漫画"
-    },
-    {
-      "name": "Cosplay"
-    },
-    {
-      "name": "韩漫"
-    }
+    { "id": "CG画集", "name": "CG画集" },
+    { "id": "3D漫画", "name": "3D漫画" },
+    { "id": "Cosplay", "name": "Cosplay" },
+    { "id": "韩漫", "name": "韩漫" }
   ]
 }

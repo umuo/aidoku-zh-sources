@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { createHost } from "./host.mjs";
+import { createHostV7 } from "./host-v7.mjs";
 
 const result = spawnSync("python3", [
   "-c",
   'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("Payload/main.wasm"))',
-  process.env.GUAZIMANHUA_AIX_PATH ?? "public/sources/zh.guazimanhua-v2.aix",
+  process.env.GUAZIMANHUA_AIX_PATH ?? "public/sources/zh.guazimanhua-v3.aix",
 ]);
 assert.equal(result.status, 0);
 const base = "https://www.guazimanhua.com";
 function hostFor(body) {
-  return createHost(result.stdout, {
+  return createHostV7(result.stdout, {
     transport(request) {
       return { status: 200, url: request.url, headers: {}, body: Buffer.from(body) };
     },
@@ -23,17 +23,12 @@ const card = `<section class="grid"><article class="card">
 
 test("瓜子漫画列表分页、搜索和组合筛选传入正确参数", () => {
   const host = hostFor(`${card}<nav class="pager"><a href="/category.php?cid=13&amp;page=3">&gt;</a></nav>`);
-  const list = host.call(
-    "get_manga_list",
-    [
-      { type: 7, name: "标题", value: "一人 & #" },
-      { type: 4, name: "题材", value: 16 },
-      { type: 4, name: "地区", value: 5 },
-      { type: 4, name: "状态", value: 2 },
-      { type: 4, name: "排序", value: 3 },
-    ],
-    2,
-  );
+  const list = host.getSearchMangaList("一人 & #", 2, [
+    { type: "select", id: "cid", value: "13" },
+    { type: "select", id: "city", value: "338" },
+    { type: "select", id: "is_end", value: "1" },
+    { type: "select", id: "sort", value: "update" },
+  ]);
   const url = new URL(host.requests[0].url);
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     page: "2",
@@ -43,18 +38,17 @@ test("瓜子漫画列表分页、搜索和组合筛选传入正确参数", () =>
     is_end: "1",
     sort: "update",
   });
-  assert.equal(list.hasMore, true);
-  assert.equal(list.manga[0].id, "26470");
-  assert.equal(list.manga[0].title, "一人之下");
-  assert.equal(list.manga[0].cover, "https://img.guazicdn.com/cover.webp");
-  assert.equal(list.manga[0].url, `${base}/comic.php?id=26470`);
-  assert.equal(hostFor(card).call("get_manga_list", []).hasMore, false);
+  assert.equal(list.has_next_page, true);
+  assert.equal(list.entries[0].key, "26470");
+  assert.equal(list.entries[0].title, "一人之下");
+  assert.equal(list.entries[0].cover, "https://img.guazicdn.com/cover.webp");
+  assert.equal(list.entries[0].url, `${base}/comic.php?id=26470`);
+  assert.equal(hostFor(card).getSearchMangaList(null, 1, []).has_next_page, false);
   assert.equal(
-    hostFor(`${card}<nav class="pager"><a href="?page=20">20</a></nav>`).call("get_manga_list", []).hasMore,
+    hostFor(`${card}<nav class="pager"><a href="?page=20">20</a></nav>`).getSearchMangaList(null, 1, []).has_next_page,
     false,
   );
-  assert.deepEqual(hostFor('<section class="grid"></section>').call("get_manga_list", []).manga, []);
-  assert.throws(() => hostFor(card).call("get_manga_list", [{ type: 4, name: "题材", value: 999 }]));
+  assert.deepEqual(hostFor('<section class="grid"></section>').getSearchMangaList(null, 1, []).entries, []);
 });
 
 test("瓜子漫画详情只读取作品信息，不混入推荐和移动端内容", () => {
@@ -65,12 +59,12 @@ test("瓜子漫画详情只读取作品信息，不混入推荐和移动端内�
     const host = hostFor(`<h1 id="cinema-title">一人之下</h1><img class="cinema-cover" src="/cover.webp">
       <div class="cinema-info"><div class="meta"><a class="badge">热血</a><a class="badge">冒险</a><span class="badge">${status}</span></div><p>作品简介 &amp; 后续</p></div>
       <div class="cinema-strip"><a href="/author.php?name=author">米橙子</a></div>`);
-    const detail = host.call("get_manga_details", { id: "26470" });
+    const detail = host.getMangaUpdate({ key: "26470" }, true, false);
     assert.equal(detail.title, "一人之下");
     assert.equal(detail.cover, `${base}/cover.webp`);
-    assert.equal(detail.author, "米橙子");
+    assert.deepEqual(detail.authors, ["米橙子"]);
     assert.equal(detail.description, "作品简介 & 后续");
-    assert.deepEqual(detail.categories, ["热血", "冒险"]);
+    assert.deepEqual(detail.tags, ["热血", "冒险"]);
     assert.equal(detail.status, expected);
     assert.equal(detail.viewer, 4);
   }
@@ -79,30 +73,27 @@ test("瓜子漫画详情只读取作品信息，不混入推荐和移动端内�
 test("瓜子漫画完整目录去重并保持最新在前和章节编号", () => {
   const host = hostFor(`<div data-mobile-chapter-list><a href="/chapter.php?id=1">重复</a></div>
     <div data-chapter-list><a href="/chapter.php?id=2">第二话</a><a href="/chapter.php?id=1">第一话</a></div>`);
-  const chapters = host.call("get_chapter_list", { id: "26470" });
+  const chapters = host.getMangaUpdate({ key: "26470" }, false, true).chapters ?? [];
   assert.deepEqual(
-    chapters.map(({ id, title, chapter }) => ({ id, title, chapter })),
+    chapters.map(({ key, title, chapter_number }) => ({ key, title, chapter_number })),
     [
-      { id: "2", title: "第二话", chapter: 2 },
-      { id: "1", title: "第一话", chapter: 1 },
+      { key: "2", title: "第二话", chapter_number: 2 },
+      { key: "1", title: "第一话", chapter_number: 1 },
     ],
   );
   assert.equal(chapters[0].url, `${base}/chapter.php?id=2`);
 });
 
-test("瓜子漫画正文不混入广告，页序从零开始，设置图片 Referer", () => {
+test("瓜子漫画正文不混入广告，设置图片 Referer", () => {
   const host = hostFor(`<img src="https://example.org/ad.jpg"><section class="reader-images">
     <img class="reading-image is-active" src="https://img.guazicdn.com/1.webp">
     <img class="reading-image" src="//img.guazicdn.com/2.webp"></section>`);
-  const pages = host.call("get_page_list", { id: "1977711", mangaId: "26470" });
+  const pages = host.getPageList({ key: "26470" }, { key: "1977711" });
   assert.deepEqual(
-    pages.map(({ index, url }) => ({ index, url })),
-    [
-      { index: 0, url: "https://img.guazicdn.com/1.webp" },
-      { index: 1, url: "https://img.guazicdn.com/2.webp" },
-    ],
+    pages.map((page) => page.url),
+    ["https://img.guazicdn.com/1.webp", "https://img.guazicdn.com/2.webp"],
   );
-  assert.equal(host.imageRequest(pages[0].url).headers.Referer, `${base}/`);
+  assert.equal(host.getImageRequest(pages[0].url).headers.Referer, `${base}/`);
 });
 
 test("瓜子漫画按顺序读取新版章节容器中的图片", () => {
@@ -113,22 +104,19 @@ test("瓜子漫画按顺序读取新版章节容器中的图片", () => {
   </div><section class="reader-images">
     <img class="reading-image" src="https://img.guazicdn.com/1.webp">
   </section>`);
-  const pages = host.call("get_page_list", { id: "2587945", mangaId: "38907" });
+  const pages = host.getPageList({ key: "38907" }, { key: "2587945" });
   assert.equal(host.requests[0].url, `${base}/chapter.php?id=2587945`);
   assert.deepEqual(
-    pages.map(({ index, url }) => ({ index, url })),
-    [
-      { index: 0, url: "https://img.guazicdn.com/1.webp" },
-      { index: 1, url: "https://img.guazicdn.com/2.webp" },
-    ],
+    pages.map((page) => page.url),
+    ["https://img.guazicdn.com/1.webp", "https://img.guazicdn.com/2.webp"],
   );
 });
 
 test("瓜子漫画缺失详情、空目录、空正文或损坏图片返回错误", () => {
-  assert.throws(() => hostFor("<h1>Not found</h1>").call("get_manga_details", { id: "1" }));
-  assert.throws(() => hostFor("").call("get_chapter_list", { id: "1" }));
+  assert.throws(() => hostFor("<h1>Not found</h1>").getMangaUpdate({ key: "1" }, true, false));
+  assert.throws(() => hostFor("").getMangaUpdate({ key: "1" }, false, true));
   for (const body of ["", '<section class="reader-images"><img class="reading-image" src=""></section>']) {
-    assert.throws(() => hostFor(body).call("get_page_list", { id: "1", mangaId: "1" }));
+    assert.throws(() => hostFor(body).getPageList({ key: "1" }, { key: "1" }));
   }
-  assert.throws(() => hostFor("").call("get_manga_details", { id: "../bad" }));
+  assert.throws(() => hostFor("").getMangaUpdate({ key: "../bad" }, true, false));
 });

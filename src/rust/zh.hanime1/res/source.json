@@ -1,21 +1,16 @@
 {
   "info": {
     "id": "zh.hanime1",
-    "lang": "zh",
     "name": "Hanime1.me",
-    "version": 3,
+    "version": 4,
     "url": "https://hanime1.me/comics",
-    "nsfw": 2
+    "contentRating": 2,
+    "languages": ["zh"],
+    "minAppVersion": "0.7.0"
   },
   "listings": [
-    {
-      "name": "日榜"
-    },
-    {
-      "name": "周榜"
-    },
-    {
-      "name": "总榜"
-    }
+    { "id": "日榜", "name": "日榜" },
+    { "id": "周榜", "name": "周榜" },
+    { "id": "总榜", "name": "总榜" }
   ]
 }

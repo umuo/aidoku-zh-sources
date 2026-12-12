@@ -1,5 +1,5 @@
 use alloc::{format, string::String, vec::Vec};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 const STANDARD_ALPHABET: &[u8] =
 	b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

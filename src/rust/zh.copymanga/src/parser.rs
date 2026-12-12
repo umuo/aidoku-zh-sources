@@ -1,207 +1,184 @@
 use core::str::FromStr;
 
 use aidoku::{
-	prelude::*,
-	std::{ArrayRef, ObjectRef, String, Vec},
-	Chapter, Manga, MangaContentRating, MangaStatus, MangaViewer, Page,
+	Chapter, ContentRating, Manga, MangaStatus, Page, PageContent, Viewer,
+	alloc::{String, Vec, format, string::ToString},
 };
-use alloc::string::ToString;
-
-use crate::helper;
+use serde_json::Value;
 use uuid::Uuid;
 
-pub fn has_more(data: ObjectRef) -> bool {
-	let total = data.get("total").as_int().unwrap();
-	let limit = data.get("limit").as_int().unwrap();
-	let offset = data.get("offset").as_int().unwrap();
+use crate::helper;
+
+pub fn has_more(data: &Value) -> bool {
+	let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+	let limit = data.get("limit").and_then(Value::as_i64).unwrap_or(0);
+	let offset = data.get("offset").and_then(Value::as_i64).unwrap_or(0);
 	total > limit + offset
 }
 
-pub fn parse_manga_list(manga_list: ArrayRef) -> Vec<Manga> {
-	manga_list
-		.map(|manga| parse_manga(manga.as_object().unwrap()))
-		.collect::<Vec<Manga>>()
+pub fn parse_manga_list(manga_list: &[Value]) -> Vec<Manga> {
+	manga_list.iter().filter_map(parse_manga).collect()
 }
 
-pub fn parse_manga(manga: ObjectRef) -> Manga {
-	let manga = match manga.get("comic").as_object() {
-		Ok(value) => value,
-		Err(_) => manga,
-	};
-	let id = manga.get("path_word").as_string().unwrap().read();
-	let cover = manga.get("cover").as_string().unwrap().read();
-	let title = manga.get("name").as_string().unwrap().read();
-	let author = manga
+pub fn parse_manga(manga: &Value) -> Option<Manga> {
+	let manga = manga
+		.get("comic")
+		.filter(|v| v.is_object())
+		.unwrap_or(manga);
+	let id = manga.get("path_word").and_then(Value::as_str)?.to_string();
+	let cover = manga
+		.get("cover")
+		.and_then(Value::as_str)
+		.map(str::to_string)
+		.filter(|s| !s.is_empty());
+	let title = manga
+		.get("name")
+		.and_then(Value::as_str)
+		.unwrap_or_default()
+		.to_string();
+	let authors: Vec<String> = manga
 		.get("author")
-		.as_array()
-		.unwrap()
-		.map(|author| {
-			author
-				.as_object()
-				.unwrap()
-				.get("name")
-				.as_string()
-				.unwrap()
-				.read()
+		.and_then(Value::as_array)
+		.map(|arr| {
+			arr.iter()
+				.filter_map(|author| author.get("name").and_then(Value::as_str))
+				.map(str::to_string)
+				.collect()
 		})
-		.collect::<Vec<String>>()
-		.join(", ");
-	let artist = String::new();
+		.unwrap_or_default();
 	let description = manga
 		.get("brief")
-		.as_string()
-		.unwrap_or_default()
-		.read()
-		.trim()
-		.to_string();
-	let url = helper::gen_manga_url(id.clone());
-	let categories = manga
+		.and_then(Value::as_str)
+		.map(str::trim)
+		.filter(|s| !s.is_empty())
+		.map(str::to_string);
+	let url = helper::gen_manga_url(&id);
+	let tags: Vec<String> = manga
 		.get("theme")
-		.as_array()
-		.unwrap_or_default()
-		.map(|theme| {
-			theme
-				.as_object()
-				.unwrap_or_default()
-				.get("name")
-				.as_string()
-				.unwrap_or_default()
-				.read()
+		.and_then(Value::as_array)
+		.map(|arr| {
+			arr.iter()
+				.filter_map(|theme| theme.get("name").and_then(Value::as_str))
+				.map(str::to_string)
+				.collect()
 		})
-		.collect::<Vec<String>>();
+		.unwrap_or_default();
 	let status = match manga
 		.get("status")
-		.as_object()
-		.unwrap_or_default()
-		.get("value")
-		.as_int()
+		.and_then(|v| v.get("value"))
+		.and_then(Value::as_i64)
 		.unwrap_or(-1)
 	{
 		0 => MangaStatus::Ongoing,
 		1 => MangaStatus::Completed,
-		2 => MangaStatus::Unknown,
 		_ => MangaStatus::Unknown,
 	};
-	let nsfw = match manga
+	let content_rating = match manga
 		.get("restrict")
-		.as_object()
-		.unwrap_or_default()
-		.get("value")
-		.as_int()
+		.and_then(|v| v.get("value"))
+		.and_then(Value::as_i64)
 		.unwrap_or(-1)
 	{
-		0 => MangaContentRating::Safe,
-		1 => MangaContentRating::Suggestive,
-		2 => MangaContentRating::Nsfw,
-		3 => MangaContentRating::Nsfw,
-		4 => MangaContentRating::Nsfw,
-		_ => MangaContentRating::Safe,
+		0 => ContentRating::Safe,
+		1 => ContentRating::Suggestive,
+		2..=4 => ContentRating::NSFW,
+		_ => ContentRating::Safe,
 	};
-	let viewer = MangaViewer::Rtl;
-	Manga {
-		id,
-		cover,
+
+	Some(Manga {
+		key: id,
 		title,
-		author,
-		artist,
+		cover,
+		authors: (!authors.is_empty()).then_some(authors),
 		description,
-		url,
-		categories,
+		url: Some(url),
+		tags: (!tags.is_empty()).then_some(tags),
 		status,
-		nsfw,
-		viewer,
-	}
+		content_rating,
+		viewer: Viewer::RightToLeft,
+		..Default::default()
+	})
 }
 
 pub fn parse_chapter_group(
-	manga_id: String,
-	group: ObjectRef,
-	name: String,
+	manga_id: &str,
+	group: Option<&Value>,
+	name: &str,
 	start: usize,
 ) -> Vec<Chapter> {
-	let list = group.get("chapters").as_array();
+	let Some(list) = group
+		.and_then(|g| g.get("chapters"))
+		.and_then(Value::as_array)
+	else {
+		return Vec::new();
+	};
 	let mut chapters: Vec<Chapter> = Vec::new();
 
-	if list.is_ok() {
-		for (index, item) in list.unwrap().enumerate() {
-			let chapter = item.as_object().unwrap();
-			let id = chapter.get("id").as_string().unwrap().read();
-			let title = format!(
-				"{} - {}",
-				name,
-				chapter.get("name").as_string().unwrap().read()
-			);
-			let chapter = (index + start + 1) as f32;
-			let (p1, p2) = Uuid::from_str(&id.clone())
-				.unwrap()
-				.get_timestamp()
-				.unwrap()
-				.to_unix();
-			let date_updated = (p1 as f64) + (p2 as f64 * 10e-10);
-			let url = helper::gen_chapter_url(manga_id.clone(), id.clone());
-			chapters.push(Chapter {
-				id,
-				title,
-				chapter,
-				date_updated,
-				url,
-				..Default::default()
-			})
-		}
+	for (index, item) in list.iter().enumerate() {
+		let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_string) else {
+			continue;
+		};
+		let raw_name = item.get("name").and_then(Value::as_str).unwrap_or_default();
+		let title = format!("{} - {}", name, raw_name);
+		let chapter_number = (index + start + 1) as f32;
+		let date_uploaded = Uuid::from_str(&id)
+			.ok()
+			.and_then(|uuid| uuid.get_timestamp())
+			.map(|ts| ts.to_unix().0 as i64);
+		let url = helper::gen_chapter_url(manga_id, &id);
+		chapters.push(Chapter {
+			key: id,
+			title: Some(title),
+			chapter_number: Some(chapter_number),
+			date_uploaded,
+			url: Some(url),
+			..Default::default()
+		});
 	}
 
 	chapters
 }
 
-pub fn parse_chapter_list(manga: ObjectRef) -> Vec<Chapter> {
-	let build = manga.get("build").as_object().unwrap();
-	let manga_id = build.get("path_word").as_string().unwrap().read();
-	let groups = manga.get("groups").as_object().unwrap();
-	let default_group = groups.get("default").as_object().unwrap_or_default();
-	let tankobon_group = groups.get("tankobon").as_object().unwrap_or_default();
-	let other_honyakuchimu_group = groups
-		.get("other_honyakuchimu")
-		.as_object()
-		.unwrap_or_default();
-	let karapeji_group = groups.get("karapeji").as_object().unwrap_or_default();
-	let default = parse_chapter_group(manga_id.clone(), default_group, String::from("默认"), 0);
-	let tankobon = parse_chapter_group(
-		manga_id.clone(),
-		tankobon_group,
-		String::from("单行本"),
-		default.len(),
-	);
+pub fn parse_chapter_list(manga: &Value) -> Vec<Chapter> {
+	let Some(manga_id) = manga
+		.get("build")
+		.and_then(|v| v.get("path_word"))
+		.and_then(Value::as_str)
+	else {
+		return Vec::new();
+	};
+	let Some(groups) = manga.get("groups") else {
+		return Vec::new();
+	};
+
+	let default = parse_chapter_group(manga_id, groups.get("default"), "默认", 0);
+	let tankobon = parse_chapter_group(manga_id, groups.get("tankobon"), "单行本", default.len());
 	let other_honyakuchimu = parse_chapter_group(
-		manga_id.clone(),
-		other_honyakuchimu_group,
-		String::from("其它汉化版"),
+		manga_id,
+		groups.get("other_honyakuchimu"),
+		"其它汉化版",
 		default.len() + tankobon.len(),
 	);
 	let karapeji = parse_chapter_group(
-		manga_id.clone(),
-		karapeji_group,
-		String::from("全彩版"),
+		manga_id,
+		groups.get("karapeji"),
+		"全彩版",
 		default.len() + tankobon.len() + other_honyakuchimu.len(),
 	);
 	let mut chapters = [default, tankobon, other_honyakuchimu, karapeji].concat();
-
 	chapters.reverse();
 	chapters
 }
 
-pub fn parse_page_list(chapters: ArrayRef) -> Vec<Page> {
-	let mut pages: Vec<Page> = Vec::new();
-
-	for (index, item) in chapters.enumerate() {
-		let page = item.as_object().unwrap();
-		let index = index as i32;
-		let url = page.get("url").as_string().unwrap().read();
-		pages.push(Page {
-			index,
-			url,
-			..Default::default()
-		})
-	}
-
+pub fn parse_page_list(pages: &[Value]) -> Vec<Page> {
 	pages
+		.iter()
+		.filter_map(|item| {
+			let url = item.get("url").and_then(Value::as_str)?.to_string();
+			Some(Page {
+				content: PageContent::url(url),
+				..Default::default()
+			})
+		})
+		.collect()
 }

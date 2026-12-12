@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { createHost, curlRequest } from "./host.mjs";
+import { buildDefaultFiltersV7, createHostV7, isV7Wasm } from "./host-v7.mjs";
 
 const key = process.argv[2];
 if (!/^zh\.[a-z0-9]+$/.test(key ?? "")) {
@@ -52,13 +53,7 @@ if (existsSync(`${directory}/res/settings.json`)) {
 const config = existsSync(`${directory}/res/filters.json`)
   ? JSON.parse(readFileSync(`${directory}/res/filters.json`))
   : [];
-const filters = config.flatMap((filter) =>
-  filter.type === "select"
-    ? [{ name: filter.name, type: 4, value: filter.default ?? 0 }]
-    : filter.type === "sort"
-      ? [{ name: filter.name, type: 5, value: filter.default ?? { index: 0, ascending: false } }]
-      : [],
-);
+
 function safeUrl(raw) {
   const url = new URL(raw);
   url.username = "";
@@ -222,77 +217,169 @@ if (!entry) {
       .update(readFileSync(packagePath))
       .digest("hex"),
   };
-  const host = createHost(packed.stdout, { defaults, transport: request });
-  let list;
-  check("list", () => {
-    list = host.call("get_manga_list", filters);
-    if (!list?.manga?.length) {
-      throw new Error("漫画列表为空");
-    }
-    return { count: list.manga.length };
-  });
-  if (list?.manga?.length) {
-    check("search", () => {
-      const title = list.manga[0].title;
-      let found = host.call("get_manga_list", [...filters, { name: "标题", type: 7, value: title }]);
-      if (found?.manga?.length) {
-        return { count: found.manga.length, keyword: title };
+  const v7 = isV7Wasm(packed.stdout);
+  report.abi = v7 ? "0.7" : "0.6";
+  if (v7) {
+    const filters = buildDefaultFiltersV7(config);
+    const host = createHostV7(packed.stdout, { defaults, transport: request });
+    let list;
+    check("list", () => {
+      list = host.getSearchMangaList(null, 1, filters);
+      if (!list?.entries?.length) {
+        throw new Error("漫画列表为空");
       }
-      const short = Array.from(title).slice(0, 2).join("");
-      found = host.call("get_manga_list", [...filters, { name: "标题", type: 7, value: short }]);
-      if (!found?.manga?.length) {
-        throw new Error("完整标题与短关键词搜索均为空");
-      }
-      return { count: found.manga.length, keyword: short, note: "完整标题无结果，短关键词可搜索（上游搜索限制）" };
+      return { count: list.entries.length };
     });
-    for (let sampleIndex = 0; sampleIndex < Math.min(2, list.manga.length); sampleIndex++) {
-      const prefix = `sample${sampleIndex + 1}`;
-      let manga;
-      check(`${prefix}.details`, () => {
-        manga = host.call("get_manga_details", list.manga[sampleIndex]);
-        if (!manga?.id || !manga.title) {
-          throw new Error("详情缺少标题或漫画 ID");
+    if (list?.entries?.length) {
+      check("search", () => {
+        const title = list.entries[0].title;
+        let found = host.getSearchMangaList(title, 1, filters);
+        if (found?.entries?.length) {
+          return { count: found.entries.length, keyword: title };
         }
-        return { id: manga.id, title: manga.title, hasCover: Boolean(manga.cover) };
-      });
-      if (!manga?.id || !manga.title) {
-        continue;
-      }
-      let chapters;
-      check(`${prefix}.chapters`, () => {
-        chapters = host.call("get_chapter_list", manga);
-        if (!chapters?.length) {
-          throw new Error("章节目录为空");
+        const short = Array.from(title).slice(0, 2).join("");
+        found = host.getSearchMangaList(short, 1, filters);
+        if (!found?.entries?.length) {
+          throw new Error("完整标题与短关键词搜索均为空");
         }
-        return { count: chapters.length };
+        return { count: found.entries.length, keyword: short, note: "完整标题无结果，短关键词可搜索（上游搜索限制）" };
       });
-      if (!chapters?.length) {
-        continue;
-      }
-      let readable = 0;
-      for (const [label, chapter] of [
-        ["oldest", chapters.at(-1)],
-        ["latest", chapters[0]],
-      ]) {
-        const result = check(`${prefix}.${label}`, () => {
-          const pages = host.call("get_page_list", { ...chapter, mangaId: manga.id });
-          if (!pages?.length || !pages.every((page) => page.url || page.base64)) {
-            throw new Error("正文图片列表为空或缺页");
+      for (let sampleIndex = 0; sampleIndex < Math.min(2, list.entries.length); sampleIndex++) {
+        const prefix = `sample${sampleIndex + 1}`;
+        let manga;
+        check(`${prefix}.details`, () => {
+          manga = host.getMangaUpdate(list.entries[sampleIndex], true, false);
+          if (!manga?.key || !manga.title) {
+            throw new Error("详情缺少标题或漫画 ID");
           }
-          if (!pages[0].url) {
-            throw new Error("内嵌图片尚需宿主验证");
-          }
-          return { chapter: chapter.title, pages: pages.length, ...image(host.imageRequest(pages[0].url)) };
+          return { id: manga.key, title: manga.title, hasCover: Boolean(manga.cover) };
         });
-        if (result) {
-          readable++;
+        if (!manga?.key || !manga.title) {
+          continue;
         }
-        if (chapters.length === 1) {
+        let chapters;
+        check(`${prefix}.chapters`, () => {
+          const updated = host.getMangaUpdate(manga, false, true);
+          chapters = updated?.chapters ?? [];
+          if (!chapters.length) {
+            throw new Error("章节目录为空");
+          }
+          return { count: chapters.length };
+        });
+        if (!chapters?.length) {
+          continue;
+        }
+        let readable = 0;
+        for (const [label, chapter] of [
+          ["oldest", chapters.at(-1)],
+          ["latest", chapters[0]],
+        ]) {
+          const result = check(`${prefix}.${label}`, () => {
+            const pages = host.getPageList(manga, chapter);
+            if (!pages?.length || !pages.every((page) => page.url || page.text)) {
+              throw new Error("正文图片列表为空或缺页");
+            }
+            if (!pages[0].url) {
+              throw new Error("内嵌图片尚需宿主验证");
+            }
+            return {
+              chapter: chapter.title,
+              pages: pages.length,
+              ...image(host.getImageRequest(pages[0].url, pages[0].context)),
+            };
+          });
+          if (result) {
+            readable++;
+          }
+          if (chapters.length === 1) {
+            break;
+          }
+        }
+        if (readable > 0) {
           break;
         }
       }
-      if (readable > 0) {
-        break;
+    }
+  } else {
+    const filters = config.flatMap((filter) =>
+      filter.type === "select"
+        ? [{ name: filter.name, type: 4, value: filter.default ?? 0 }]
+        : filter.type === "sort"
+          ? [{ name: filter.name, type: 5, value: filter.default ?? { index: 0, ascending: false } }]
+          : [],
+    );
+    const host = createHost(packed.stdout, { defaults, transport: request });
+    let list;
+    check("list", () => {
+      list = host.call("get_manga_list", filters);
+      if (!list?.manga?.length) {
+        throw new Error("漫画列表为空");
+      }
+      return { count: list.manga.length };
+    });
+    if (list?.manga?.length) {
+      check("search", () => {
+        const title = list.manga[0].title;
+        let found = host.call("get_manga_list", [...filters, { name: "标题", type: 7, value: title }]);
+        if (found?.manga?.length) {
+          return { count: found.manga.length, keyword: title };
+        }
+        const short = Array.from(title).slice(0, 2).join("");
+        found = host.call("get_manga_list", [...filters, { name: "标题", type: 7, value: short }]);
+        if (!found?.manga?.length) {
+          throw new Error("完整标题与短关键词搜索均为空");
+        }
+        return { count: found.manga.length, keyword: short, note: "完整标题无结果，短关键词可搜索（上游搜索限制）" };
+      });
+      for (let sampleIndex = 0; sampleIndex < Math.min(2, list.manga.length); sampleIndex++) {
+        const prefix = `sample${sampleIndex + 1}`;
+        let manga;
+        check(`${prefix}.details`, () => {
+          manga = host.call("get_manga_details", list.manga[sampleIndex]);
+          if (!manga?.id || !manga.title) {
+            throw new Error("详情缺少标题或漫画 ID");
+          }
+          return { id: manga.id, title: manga.title, hasCover: Boolean(manga.cover) };
+        });
+        if (!manga?.id || !manga.title) {
+          continue;
+        }
+        let chapters;
+        check(`${prefix}.chapters`, () => {
+          chapters = host.call("get_chapter_list", manga);
+          if (!chapters?.length) {
+            throw new Error("章节目录为空");
+          }
+          return { count: chapters.length };
+        });
+        if (!chapters?.length) {
+          continue;
+        }
+        let readable = 0;
+        for (const [label, chapter] of [
+          ["oldest", chapters.at(-1)],
+          ["latest", chapters[0]],
+        ]) {
+          const result = check(`${prefix}.${label}`, () => {
+            const pages = host.call("get_page_list", { ...chapter, mangaId: manga.id });
+            if (!pages?.length || !pages.every((page) => page.url || page.base64)) {
+              throw new Error("正文图片列表为空或缺页");
+            }
+            if (!pages[0].url) {
+              throw new Error("内嵌图片尚需宿主验证");
+            }
+            return { chapter: chapter.title, pages: pages.length, ...image(host.imageRequest(pages[0].url)) };
+          });
+          if (result) {
+            readable++;
+          }
+          if (chapters.length === 1) {
+            break;
+          }
+        }
+        if (readable > 0) {
+          break;
+        }
       }
     }
   }

@@ -1,47 +1,55 @@
 use aidoku::{
-	std::{ArrayRef, ObjectRef, String, Vec},
-	Manga, MangaContentRating, MangaStatus, MangaViewer,
+	ContentRating, Manga, MangaStatus, Viewer,
+	alloc::{String, Vec, string::ToString, vec},
 };
-use alloc::string::ToString;
+use serde_json::Value;
 
 use crate::helper;
 
-pub fn parse_manga_list(manga_list: ArrayRef) -> Vec<Manga> {
-	manga_list
-		.map(|manga| parse_manga(manga.as_object().unwrap()))
-		.collect::<Vec<Manga>>()
+pub fn parse_manga_list(manga_list: &[Value]) -> Vec<Manga> {
+	manga_list.iter().filter_map(parse_manga).collect()
 }
 
-pub fn parse_manga(manga: ObjectRef) -> Manga {
-	let id = manga.get("Bid").as_int().unwrap().to_string();
-	let cover = helper::gen_cover_url(id.clone());
-	let title = manga.get("Bookname").as_string().unwrap().read();
-	let author = manga.get("Author").as_string().unwrap().read();
-	let artist = String::new();
-	let description = String::new();
-	let url = helper::gen_manga_url(id.clone());
-	let categories = manga
+pub fn parse_manga(manga: &Value) -> Option<Manga> {
+	let id = manga.get("Bid").and_then(|v| {
+		v.as_i64()
+			.map(|n| n.to_string())
+			.or_else(|| v.as_str().map(str::to_string))
+	})?;
+	let cover = helper::gen_cover_url(&id);
+	let title = manga
+		.get("Bookname")
+		.and_then(Value::as_str)
+		.unwrap_or_default()
+		.to_string();
+	let author = manga
+		.get("Author")
+		.and_then(Value::as_str)
+		.map(str::trim)
+		.filter(|s| !s.is_empty())
+		.map(str::to_string);
+	let url = helper::gen_manga_url(&id);
+	let tags: Vec<String> = manga
 		.get("Ptag")
-		.as_string()
-		.unwrap()
-		.read()
-		.split(" ")
-		.map(|category| category.to_string())
-		.collect::<Vec<String>>();
-	let status = MangaStatus::Completed;
-	let nsfw = MangaContentRating::Nsfw;
-	let viewer = MangaViewer::Rtl;
-	Manga {
-		id,
-		cover,
+		.and_then(Value::as_str)
+		.map(|ptag| {
+			ptag.split(' ')
+				.map(str::to_string)
+				.filter(|s| !s.is_empty())
+				.collect()
+		})
+		.unwrap_or_default();
+
+	Some(Manga {
+		key: id,
 		title,
-		author,
-		artist,
-		description,
-		url,
-		categories,
-		status,
-		nsfw,
-		viewer,
-	}
+		cover: Some(cover),
+		authors: author.map(|a| vec![a]),
+		url: Some(url),
+		tags: (!tags.is_empty()).then_some(tags),
+		status: MangaStatus::Completed,
+		content_rating: ContentRating::NSFW,
+		viewer: Viewer::RightToLeft,
+		..Default::default()
+	})
 }

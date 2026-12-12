@@ -20,7 +20,7 @@ https://raw.githubusercontent.com/umuo/aidoku-zh-sources/main/public/index.min.j
 
 GitHub 原始地址无法访问时，可使用 [本仓库 jsDelivr 备用入口](https://aidoku.app/add-source-list/?url=https%3A%2F%2Fcdn.jsdelivr.net%2Fgh%2Fumuo%2Faidoku-zh-sources%40main%2Fpublic%2Findex.min.json)（手动地址：`https://cdn.jsdelivr.net/gh/umuo/aidoku-zh-sources@main/public/index.min.json`）。注意 CDN 与客户端缓存可能延迟显示版本；优先使用上面的原始地址，并检查订阅路径是否固定到旧提交。
 
-> **从旧订阅升级说明**：本仓库索引已升级为 Aidoku 新版图源列表格式（对象结构 `CodableSourceList`，不再弹出旧版列表警告）。如果你之前添加的是旧目录地址（以 `/public/` 结尾）或上游 `suiyuran` 订阅，请在 Aidoku 的「设置」>「图源列表」中删除旧地址并改为上面的 `index.min.json` 完整地址。
+> **从旧订阅升级说明**：本仓库索引及全部 24 个已发布图源均已升级为 **Aidoku 0.7+（AidokuRunner）新版格式**（索引为对象结构 `CodableSourceList`，图源 `minAppVersion` 为 `0.7.0`，不再弹出旧版列表或旧版图源提示）。如果你之前添加的是旧目录地址（以 `/public/` 结尾）或上游 `suiyuran` 订阅，请在 Aidoku 的「设置」>「图源列表」中删除旧地址并改为上面的 `index.min.json` 完整地址。
 
 ## 图源列表
 

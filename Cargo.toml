@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+	"src/rust/zh.18mh",
+	"src/rust/zh.bakamh",
+	"src/rust/zh.baozimh1",
+	"src/rust/zh.baozimh2",
+	"src/rust/zh.bilicomic",
+	"src/rust/zh.copymanga",
+	"src/rust/zh.dingmanhua",
+	"src/rust/zh.godamanga",
+	"src/rust/zh.guazimanhua",
+	"src/rust/zh.gufengmh",
+	"src/rust/zh.hanime1",
+	"src/rust/zh.ho5ho",
+	"src/rust/zh.komiic",
+	"src/rust/zh.manhuabika",
+	"src/rust/zh.manhuadb",
+	"src/rust/zh.manhuaren",
+	"src/rust/zh.mkzhan",
+	"src/rust/zh.mxshm",
+	"src/rust/zh.mycomic",
+	"src/rust/zh.noy1",
+	"src/rust/zh.wnacg",
+	"src/rust/zh.yandanshe",
+	"src/rust/zh.zaimanhua",
+	"src/rust/zh.zerobywns",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.dependencies]
+aidoku = { git = "https://github.com/Aidoku/aidoku-rs", rev = "ae6485e3c14ecd1fd5497d170eae884c68d04a87", features = ["json"] }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
+base64 = { version = "0.21", default-features = false, features = ["alloc"] }
+regex = { version = "1.11", default-features = false, features = ["unicode"] }
+aes = { version = "0.8", default-features = false }
+cbc = { version = "0.1", features = ["alloc"] }
+hex = { version = "0.4", default-features = false, features = ["alloc"] }
+uuid = { version = "1.11", default-features = false }
+hmac = "0.12"
+md5 = { version = "0.7", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+strip = true
+lto = true

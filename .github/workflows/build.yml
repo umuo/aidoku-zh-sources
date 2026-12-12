@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: "22"
 
-      # 校验已提交的 Aidoku 新版图源列表索引与 .aix 包，避免新版 CLI 生成空列表。
+      # 校验已提交的 Aidoku 0.7+ 图源列表索引与 .aix 包，避免新版 CLI 生成空列表。
       - name: Validate published packages and indexes
         run: |
           python3 - <<'PY'
@@ -64,22 +64,34 @@ jobs:
               content_rating = entry.get("contentRating")
               if content_rating not in (0, 1, 2):
                   raise ValueError(f"Invalid contentRating: {entry.get('id')}")
+              if entry.get("minAppVersion") != "0.7.0":
+                  raise ValueError(f"Expected minAppVersion 0.7.0: {entry.get('id')}")
               with ZipFile(public / download_url) as package:
                   if package.testzip() is not None:
                       raise ValueError(f"Corrupt package: {download_url}")
+                  names = set(package.namelist())
+                  if "Payload/icon.png" not in names:
+                      raise ValueError(f"Missing lowercase Payload/icon.png: {entry['id']}")
                   meta = json.loads(package.read("Payload/source.json"))
                   info = meta["info"]
-                  for field in ("id", "version"):
+                  for field in ("id", "name", "version"):
                       if info[field] != entry[field]:
                           raise ValueError(f"Package metadata mismatch: {entry['id']} {field}")
-                  expected_langs = [item["code"] for item in meta.get("languages", [])] if meta.get("languages") else [info["lang"]]
-                  if languages != expected_langs:
+                  expected_langs = info.get("languages")
+                  if not isinstance(expected_langs, list) or languages != expected_langs:
                       raise ValueError(f"Package languages mismatch: {entry['id']}")
-                  if content_rating != info.get("nsfw", 0):
+                  if content_rating != info.get("contentRating", 0):
                       raise ValueError(f"Package contentRating mismatch: {entry['id']}")
+                  if info.get("minAppVersion") != "0.7.0":
+                      raise ValueError(f"Package minAppVersion mismatch: {entry['id']}")
                   expected_base_url = info.get("url") or (info["urls"][0] if info.get("urls") else None)
                   if expected_base_url and entry.get("baseURL") != expected_base_url:
                       raise ValueError(f"Package baseURL mismatch: {entry['id']}")
+                  for optional_json in ("Payload/filters.json", "Payload/settings.json"):
+                      if optional_json in names:
+                          parsed = json.loads(package.read(optional_json))
+                          if not isinstance(parsed, list):
+                              raise ValueError(f"{optional_json} must be a JSON array: {entry['id']}")
                   wasm = package.read("Payload/main.wasm")
                   if not wasm.startswith(b"\x00asm\x01\x00\x00\x00"):
                       raise ValueError(f"Invalid WebAssembly: {entry['id']}")
@@ -88,13 +100,45 @@ jobs:
           print(f"Validated {len(sources)} source packages")
           PY
 
+      - name: Validate Aidoku 0.7 WASM exports
+        run: |
+          node - <<'JS'
+          import { readFileSync } from "node:fs";
+          import { spawnSync } from "node:child_process";
+
+          const index = JSON.parse(readFileSync("public/index.min.json", "utf8"));
+          const requiredExports = ["start", "free_result", "get_search_manga_list", "get_manga_update", "get_page_list"];
+          for (const source of index.sources) {
+            const extracted = spawnSync(
+              "python3",
+              [
+                "-c",
+                'import sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("Payload/main.wasm"))',
+                `public/${source.downloadURL}`,
+              ],
+              { maxBuffer: 10 * 1024 * 1024 },
+            );
+            if (extracted.status !== 0) {
+              throw new Error(`Failed to extract WASM for ${source.id}: ${extracted.stderr.toString()}`);
+            }
+            const module = new WebAssembly.Module(extracted.stdout);
+            const names = new Set(WebAssembly.Module.exports(module).map((item) => item.name));
+            for (const exp of requiredExports) {
+              if (!names.has(exp)) {
+                throw new Error(`Missing Aidoku 0.7 export "${exp}" in ${source.id}`);
+              }
+            }
+          }
+          console.log(`Validated Aidoku 0.7 WASM exports for ${index.sources.length} sources`);
+          JS
+
+      - name: Install source verification tools
+        run: npm ci --prefix tools/source-check --ignore-scripts --no-audit --no-fund
+
       - name: Test published Baozimh2 plugin
         env:
           BAOZIMH2_WASM_PATH: ${{ runner.temp }}/baozimh2-test.wasm
         run: node --test src/rust/zh.baozimh2/tests/reader.test.mjs
-
-      - name: Install source verification tools
-        run: npm ci --prefix tools/source-check --ignore-scripts --no-audit --no-fund
 
       - name: Test source host and published fixes
         run: node --test tools/source-check/*.test.mjs
